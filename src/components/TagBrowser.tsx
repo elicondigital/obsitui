@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import type { VaultNote } from "../lib/vault.js";
+import { ACCENT, ACCENT_SECONDARY, TEXT_MUTED, TEXT_DIM, SEPARATOR_THIN, VERTICAL_BAR, repeat } from "../theme.js";
 
 export interface TagEntry {
   tag: string;
@@ -8,7 +9,6 @@ export interface TagEntry {
 }
 
 interface TagBrowserProps {
-  /** "tags" = browsing tag list, "notes" = viewing notes for a tag */
   view: "tags" | "notes";
   tags: TagEntry[];
   selectedTag: string | null;
@@ -33,7 +33,6 @@ export function TagBrowser({
 
   return (
     <Box flexDirection="row" width={width} height={height}>
-      {/* Tag list */}
       <TagList
         tags={tags}
         selectedIndex={tagSelectedIndex}
@@ -42,8 +41,6 @@ export function TagBrowser({
         height={height}
         isActive={view === "tags"}
       />
-
-      {/* Notes for selected tag */}
       <TagNoteList
         notes={notes}
         selectedIndex={noteSelectedIndex}
@@ -82,48 +79,47 @@ function TagList({
   const visibleTags = tags.slice(scrollOffset, scrollOffset + maxVisible);
 
   return (
-    <Box
-      flexDirection="column"
-      width={width}
-      height={height}
-      borderStyle="single"
-      borderColor={isActive ? "yellow" : "gray"}
-    >
-      <Box paddingX={1}>
-        <Text bold color="yellow">
-          Tags
-        </Text>
-        <Text dimColor> ({tags.length})</Text>
+    <Box flexDirection="column" width={width} height={height}>
+      {/* Header */}
+      <Box paddingX={1} height={1}>
+        <Text color="#fb923c" bold># </Text>
+        <Text bold>Tags</Text>
+        <Text color={TEXT_DIM}>{"  "}{tags.length}</Text>
+      </Box>
+
+      {/* Separator */}
+      <Box paddingX={1} height={1}>
+        <Text color={isActive ? ACCENT : TEXT_DIM}>{repeat(SEPARATOR_THIN, width - 2)}</Text>
       </Box>
 
       <Box flexDirection="column" paddingX={1} flexGrow={1}>
         {visibleTags.map((entry, i) => {
           const actualIndex = i + scrollOffset;
           const isSelected = actualIndex === selectedIndex;
-          const isActive = entry.tag === activeTag;
+          const isActiveTag = entry.tag === activeTag;
           const maxTagWidth = width - 10;
           const tagLabel =
             entry.tag.length > maxTagWidth
-              ? entry.tag.slice(0, maxTagWidth - 1) + "…"
+              ? entry.tag.slice(0, maxTagWidth - 1) + "\u2026"
               : entry.tag;
 
           return (
             <Text
               key={entry.tag}
               bold={isSelected}
-              inverse={isSelected}
-              color={isSelected ? "cyan" : isActive ? "yellow" : undefined}
+              color={isSelected ? ACCENT : isActiveTag ? ACCENT_SECONDARY : undefined}
             >
+              {isSelected ? "\u25B8 " : "  "}
               #{tagLabel}
-              <Text dimColor> ({entry.count})</Text>
+              <Text color={TEXT_MUTED}> ({entry.count})</Text>
             </Text>
           );
         })}
       </Box>
 
       {tags.length > maxVisible && (
-        <Box paddingX={1} justifyContent="flex-end">
-          <Text dimColor>
+        <Box paddingX={1} height={1} justifyContent="flex-end">
+          <Text color={TEXT_MUTED}>
             {scrollOffset + 1}-{Math.min(scrollOffset + maxVisible, tags.length)}/{tags.length}
           </Text>
         </Box>
@@ -158,25 +154,23 @@ function TagNoteList({
   const visibleNotes = notes.slice(scrollOffset, scrollOffset + maxVisible);
 
   return (
-    <Box
-      flexDirection="column"
-      width={width}
-      height={height}
-      borderStyle="single"
-      borderColor={isActive ? "cyan" : "gray"}
-    >
-      <Box paddingX={1}>
-        <Text bold color="cyan">
-          {tag ? `Notes tagged #${tag}` : "Select a tag"}
-        </Text>
-        {tag && <Text dimColor> ({notes.length})</Text>}
+    <Box flexDirection="column" width={width} height={height}>
+      {/* Header */}
+      <Box paddingX={1} height={1}>
+        <Text bold>{tag ? `#${tag}` : "Notes"}</Text>
+        {tag && <Text color={TEXT_DIM}>{"  "}{notes.length} notes</Text>}
+      </Box>
+
+      {/* Separator */}
+      <Box paddingX={1} height={1}>
+        <Text color={isActive ? ACCENT : TEXT_DIM}>{repeat(SEPARATOR_THIN, width - 2)}</Text>
       </Box>
 
       <Box flexDirection="column" paddingX={1} flexGrow={1}>
         {!tag ? (
-          <Text dimColor>Use j/k to select a tag, then Enter or l</Text>
+          <Text color={TEXT_MUTED} italic>Select a tag</Text>
         ) : notes.length === 0 ? (
-          <Text dimColor>No notes with this tag</Text>
+          <Text color={TEXT_MUTED} italic>No notes with this tag</Text>
         ) : (
           visibleNotes.map((note, i) => {
             const actualIndex = i + scrollOffset;
@@ -186,12 +180,11 @@ function TagNoteList({
               <Text
                 key={note.path}
                 bold={isSelected}
-                inverse={isSelected}
-                color={isSelected ? "cyan" : undefined}
+                color={isSelected ? ACCENT : undefined}
               >
-                {isSelected ? "> " : "  "}
+                {isSelected ? "\u25B8 " : "  "}
                 {note.name}
-                <Text dimColor> {note.relativePath}</Text>
+                <Text color={TEXT_MUTED}>{"  "}{note.relativePath}</Text>
               </Text>
             );
           })
@@ -199,8 +192,8 @@ function TagNoteList({
       </Box>
 
       {notes.length > maxVisible && (
-        <Box paddingX={1} justifyContent="flex-end">
-          <Text dimColor>
+        <Box paddingX={1} height={1} justifyContent="flex-end">
+          <Text color={TEXT_MUTED}>
             {scrollOffset + 1}-{Math.min(scrollOffset + maxVisible, notes.length)}/{notes.length}
           </Text>
         </Box>

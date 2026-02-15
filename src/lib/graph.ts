@@ -78,6 +78,100 @@ export function buildGraph(vault: VaultFolder): Graph {
 }
 
 /**
+ * Build a local graph centered on a specific note (1-hop neighborhood).
+ * Includes: the note itself, notes it links to, and notes that link to it.
+ */
+export function buildLocalGraph(vault: VaultFolder, centerNoteName: string): Graph {
+  const allNotes = flattenNotes(vault);
+  const noteMap = new Map<string, VaultNote>();
+  for (const note of allNotes) {
+    noteMap.set(note.name.toLowerCase(), note);
+  }
+
+  // Find the center note
+  const centerNote = noteMap.get(centerNoteName.toLowerCase());
+  if (!centerNote) return { nodes: [], edges: [] };
+
+  const loadedCenter = loadNote(centerNote);
+  const includedNames = new Set<string>([centerNote.name]);
+  const edges: GraphEdge[] = [];
+
+  // Add outgoing links (notes this note links to)
+  if (loadedCenter.links) {
+    for (const linkTarget of loadedCenter.links) {
+      const targetName = path.basename(linkTarget).toLowerCase();
+      const target = noteMap.get(targetName);
+      if (target) {
+        includedNames.add(target.name);
+        edges.push({ from: centerNote.name, to: target.name });
+      }
+    }
+  }
+
+  // Add incoming links (notes that link to this note)
+  for (const note of allNotes) {
+    if (note.name === centerNote.name) continue;
+    const loaded = loadNote(note);
+    if (!loaded.links) continue;
+    for (const linkTarget of loaded.links) {
+      const targetName = path.basename(linkTarget).toLowerCase();
+      if (targetName === centerNote.name.toLowerCase()) {
+        includedNames.add(note.name);
+        edges.push({ from: note.name, to: centerNote.name });
+      }
+    }
+  }
+
+  // Also add edges between the neighbor nodes themselves
+  for (const noteName of includedNames) {
+    if (noteName === centerNote.name) continue;
+    const note = noteMap.get(noteName.toLowerCase());
+    if (!note) continue;
+    const loaded = loadNote(note);
+    if (!loaded.links) continue;
+    for (const linkTarget of loaded.links) {
+      const targetName = path.basename(linkTarget).toLowerCase();
+      const target = noteMap.get(targetName);
+      if (target && includedNames.has(target.name) && target.name !== noteName) {
+        // Avoid duplicate edges
+        const alreadyExists = edges.some(
+          (e) => e.from === noteName && e.to === target.name
+        );
+        if (!alreadyExists) {
+          edges.push({ from: noteName, to: target.name });
+        }
+      }
+    }
+  }
+
+  // Build connection counts
+  const connectionCount = new Map<string, number>();
+  for (const edge of edges) {
+    connectionCount.set(edge.from, (connectionCount.get(edge.from) ?? 0) + 1);
+    connectionCount.set(edge.to, (connectionCount.get(edge.to) ?? 0) + 1);
+  }
+
+  // Build nodes — center note first, then others sorted by connections
+  const otherNames = [...includedNames].filter((n) => n !== centerNote.name);
+  otherNames.sort((a, b) => (connectionCount.get(b) ?? 0) - (connectionCount.get(a) ?? 0));
+
+  const nodeNames = [centerNote.name, ...otherNames];
+  const nodes: GraphNode[] = nodeNames.map((name) => {
+    const note = noteMap.get(name.toLowerCase())!;
+    return {
+      name: note.name,
+      relativePath: note.relativePath,
+      note,
+      x: 0,
+      y: 0,
+      connections: connectionCount.get(note.name) ?? 0,
+    };
+  });
+
+  return { nodes, edges };
+}
+
+/**
  * Render the graph as ASCII art for the terminal.
  * Uses a simple force-directed layout.
  */

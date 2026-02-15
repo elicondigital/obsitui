@@ -1,7 +1,8 @@
 import React, { useMemo } from "react";
 import { Box, Text } from "ink";
 import type { VaultFolder } from "../lib/vault.js";
-import { buildGraph, renderGraphASCII, type GraphNode } from "../lib/graph.js";
+import { buildGraph, buildLocalGraph, renderGraphASCII, type GraphNode, type Graph } from "../lib/graph.js";
+import { ACCENT, ACCENT_SECONDARY, ACCENT_TERTIARY, TEXT_MUTED, TEXT_DIM, SEPARATOR_THIN, repeat } from "../theme.js";
 
 interface GraphViewProps {
   vault: VaultFolder;
@@ -9,6 +10,8 @@ interface GraphViewProps {
   selectedNodeIndex: number;
   width: number;
   height: number;
+  /** When set, show local graph for this note instead of global */
+  localNoteName?: string;
 }
 
 export function GraphView({
@@ -17,8 +20,12 @@ export function GraphView({
   selectedNodeIndex,
   width,
   height,
+  localNoteName,
 }: GraphViewProps) {
-  const graph = useMemo(() => buildGraph(vault), [vault]);
+  const graph = useMemo(
+    () => localNoteName ? buildLocalGraph(vault, localNoteName) : buildGraph(vault),
+    [vault, localNoteName],
+  );
   const innerWidth = width - 4;
   const innerHeight = height - 5;
 
@@ -31,48 +38,61 @@ export function GraphView({
   );
 
   return (
-    <Box
-      flexDirection="column"
-      width={width}
-      height={height}
-      borderStyle="single"
-      borderColor="green"
-    >
-      <Box paddingX={1} justifyContent="space-between">
-        <Text bold color="green">
-          Graph View
-        </Text>
-        <Text dimColor>
+    <Box flexDirection="column" width={width} height={height}>
+      {/* Header */}
+      <Box paddingX={2} height={1} justifyContent="space-between">
+        <Box>
+          <Text color={ACCENT} bold>{"\u2B2A"} </Text>
+          <Text bold>{localNoteName ? `Local Graph: ${localNoteName}` : "Graph"}</Text>
+        </Box>
+        <Text color={TEXT_DIM}>
           {graph.nodes.length} notes, {graph.edges.length} links
           {selectedNode && (
-            <Text color="cyan"> | {selectedNode.name} ({selectedNode.connections})</Text>
+            <Text color={ACCENT_SECONDARY}>{" \u25B8 "}{selectedNode.name} ({selectedNode.connections})</Text>
           )}
         </Text>
       </Box>
 
-      <Box flexDirection="column" paddingX={1} flexGrow={1}>
-        {asciiLines.slice(0, innerHeight).map((line, i) => (
-          <Text key={i}>
-            {renderGraphLine(line, effectiveFocus, selectedNode?.name)}
-          </Text>
-        ))}
+      {/* Separator */}
+      <Box paddingX={2} height={1}>
+        <Text color={TEXT_DIM}>{repeat(SEPARATOR_THIN, Math.max(0, width - 4))}</Text>
       </Box>
 
-      <Box paddingX={1}>
-        <Text dimColor>
-          j/k:select node  Enter:open  f:focus  Esc:close
+      {/* Graph content */}
+      <Box flexDirection="column" paddingX={2} flexGrow={1}>
+        {graph.nodes.length === 0 ? (
+          <Box flexDirection="column" justifyContent="center" alignItems="center" flexGrow={1}>
+            <Text color={TEXT_MUTED}>{"\u2B2A"}</Text>
+            <Text color={TEXT_MUTED} italic>No linked notes found</Text>
+            <Text> </Text>
+            <Text color={TEXT_DIM}>
+              {localNoteName
+                ? "This note has no outgoing or incoming links."
+                : "Add [[wiki-links]] between notes to build a graph."}
+            </Text>
+          </Box>
+        ) : (
+          asciiLines.slice(0, innerHeight).map((line, i) => (
+            <Text key={i}>
+              {renderGraphLine(line, effectiveFocus, selectedNode?.name)}
+            </Text>
+          ))
+        )}
+      </Box>
+
+      {/* Footer */}
+      <Box paddingX={2} height={1} justifyContent="space-between">
+        <Text color={TEXT_DIM}>
+          {graph.nodes.length > 0 ? "j/k:select  Enter:open  f:focus  l:toggle  " : ""}Esc:close
         </Text>
-        <Text dimColor>
-          {" "}[{selectedNodeIndex + 1}/{graph.nodes.length}]
-        </Text>
+        {graph.nodes.length > 0 && (
+          <Text color={TEXT_DIM}>
+            {selectedNodeIndex + 1}/{graph.nodes.length}
+          </Text>
+        )}
       </Box>
     </Box>
   );
-}
-
-/** Export graph nodes count for App to clamp index */
-export function getGraphNodeCount(vault: VaultFolder): number {
-  return buildGraph(vault).nodes.length;
 }
 
 function renderGraphLine(
@@ -80,14 +100,12 @@ function renderGraphLine(
   focusNote?: string,
   selectedName?: string,
 ): React.ReactNode {
-  // Highlight focus and selected nodes
   const highlights = [focusNote, selectedName].filter(Boolean) as string[];
 
   if (highlights.length === 0) {
     return <Text>{colorLine(line)}</Text>;
   }
 
-  // Find and highlight node names in the line
   let remaining = line;
   const parts: React.ReactNode[] = [];
   let keyIdx = 0;
@@ -100,7 +118,7 @@ function renderGraphLine(
       }
       const isSelected = name === selectedName;
       parts.push(
-        <Text key={keyIdx++} color={isSelected ? "cyan" : "green"} bold inverse={isSelected}>
+        <Text key={keyIdx++} color={isSelected ? ACCENT : ACCENT_SECONDARY} bold>
           {name}
         </Text>,
       );
@@ -127,9 +145,9 @@ function colorLine(text: string): React.ReactNode {
     if (charIsDot !== isDot && current) {
       parts.push(
         isDot ? (
-          <Text key={`d${i}`} dimColor color="blue">{current}</Text>
+          <Text key={`d${i}`} color={TEXT_MUTED}>{current}</Text>
         ) : (
-          <Text key={`t${i}`} color="green">{current}</Text>
+          <Text key={`t${i}`} color={ACCENT_TERTIARY}>{current}</Text>
         ),
       );
       current = "";
@@ -141,9 +159,9 @@ function colorLine(text: string): React.ReactNode {
   if (current) {
     parts.push(
       isDot ? (
-        <Text key="dlast" dimColor color="blue">{current}</Text>
+        <Text key="dlast" color={TEXT_MUTED}>{current}</Text>
       ) : (
-        <Text key="tlast" color="green">{current}</Text>
+        <Text key="tlast" color={ACCENT_TERTIARY}>{current}</Text>
       ),
     );
   }

@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import type { FuzzyResult } from "../lib/fuzzy.js";
+import { ACCENT, ACCENT_SECONDARY, TEXT_MUTED, TEXT_DIM, SEPARATOR_THIN, ICON_CURSOR, repeat } from "../theme.js";
 
 export interface Command {
   id: string;
@@ -31,21 +32,27 @@ export function CommandPalette({
   }
 
   const visibleResults = results.slice(scrollOffset, scrollOffset + maxVisible);
+  const paletteWidth = Math.min(width - 4, 56);
 
   return (
     <Box
       flexDirection="column"
-      width={Math.min(width - 4, 60)}
+      width={paletteWidth}
       borderStyle="round"
-      borderColor="magenta"
+      borderColor={ACCENT}
     >
       {/* Input */}
-      <Box paddingX={1}>
-        <Text color="magenta" bold>
-          {"> "}
+      <Box paddingX={1} height={1}>
+        <Text color={ACCENT_SECONDARY} bold>
+          {"\u2318 "}
         </Text>
         <Text>{query}</Text>
-        <Text color="magenta">|</Text>
+        <Text color={ACCENT}>{ICON_CURSOR}</Text>
+      </Box>
+
+      {/* Separator */}
+      <Box paddingX={1} height={1}>
+        <Text color={TEXT_DIM}>{repeat(SEPARATOR_THIN, Math.max(0, paletteWidth - 4))}</Text>
       </Box>
 
       {/* Commands */}
@@ -57,28 +64,23 @@ export function CommandPalette({
 
           return (
             <Box key={cmd.id} justifyContent="space-between">
-              <Text
-                bold={isSelected}
-                inverse={isSelected}
-                color={isSelected ? "cyan" : undefined}
-              >
-                {isSelected ? "> " : "  "}
+              <Text color={isSelected ? ACCENT : undefined} bold={isSelected}>
+                {isSelected ? "\u25B8 " : "  "}
                 {cmd.label}
               </Text>
-              <Box gap={1}>
-                {cmd.shortcut && (
-                  <Text dimColor color="yellow">
-                    {cmd.shortcut}
-                  </Text>
-                )}
-              </Box>
+              {cmd.shortcut && (
+                <Text color={isSelected ? ACCENT_SECONDARY : TEXT_DIM}>
+                  {cmd.shortcut}
+                </Text>
+              )}
             </Box>
           );
         })}
       </Box>
 
-      <Box paddingX={1}>
-        <Text dimColor>
+      {/* Footer */}
+      <Box paddingX={1} height={1}>
+        <Text color={TEXT_DIM}>
           Enter:run  Esc:close
         </Text>
       </Box>

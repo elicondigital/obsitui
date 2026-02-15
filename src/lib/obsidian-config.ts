@@ -8,6 +8,8 @@ export interface ObsidianConfig {
   dailyNotesFormat: string | null;
   /** Default location for new notes */
   newFileLocation: string | null;
+  /** Templates folder path (relative to vault root) */
+  templatesFolder: string | null;
 }
 
 /**
@@ -19,6 +21,7 @@ export function readObsidianConfig(vaultPath: string): ObsidianConfig {
     dailyNotesFolder: null,
     dailyNotesFormat: null,
     newFileLocation: null,
+    templatesFolder: null,
   };
 
   // Read daily-notes plugin config
@@ -60,6 +63,36 @@ export function readObsidianConfig(vaultPath: string): ObsidianConfig {
     }
   } catch {
     // Ignore
+  }
+
+  // Read templates plugin config
+  const templatesPath = path.join(vaultPath, ".obsidian", "templates.json");
+  try {
+    if (fs.existsSync(templatesPath)) {
+      const data = JSON.parse(fs.readFileSync(templatesPath, "utf-8"));
+      if (data.folder) config.templatesFolder = data.folder;
+    }
+  } catch {
+    // Ignore
+  }
+
+  // Also check community plugin: templater
+  if (!config.templatesFolder) {
+    const templaterPath = path.join(
+      vaultPath,
+      ".obsidian",
+      "plugins",
+      "templater-obsidian",
+      "data.json",
+    );
+    try {
+      if (fs.existsSync(templaterPath)) {
+        const data = JSON.parse(fs.readFileSync(templaterPath, "utf-8"));
+        if (data?.templates_folder) config.templatesFolder = data.templates_folder;
+      }
+    } catch {
+      // Ignore
+    }
   }
 
   return config;

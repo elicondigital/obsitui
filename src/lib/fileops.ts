@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
+import matter from "gray-matter";
 
 /**
  * Create a new note in the vault.
@@ -100,4 +101,68 @@ export function openInEditorSync(filePath: string): number {
     stdio: "inherit",
   });
   return result.status ?? 1;
+}
+
+/**
+ * Add a tag to a note's frontmatter.
+ * If the note has no frontmatter, creates one with the tag.
+ * Returns true if the tag was added, false if it already existed.
+ */
+export function addTagToFrontmatter(filePath: string, tag: string): boolean {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const parsed = matter(raw);
+
+  // Normalize tag — strip leading #
+  const normalizedTag = tag.replace(/^#/, "");
+
+  // Get or create tags array
+  let tags: string[] = [];
+  if (Array.isArray(parsed.data.tags)) {
+    tags = parsed.data.tags.map((t: unknown) => String(t));
+  } else if (typeof parsed.data.tags === "string") {
+    tags = parsed.data.tags.split(",").map((t: string) => t.trim()).filter(Boolean);
+  }
+
+  // Check if tag already exists
+  if (tags.includes(normalizedTag)) {
+    return false;
+  }
+
+  tags.push(normalizedTag);
+  parsed.data.tags = tags;
+
+  const output = matter.stringify(parsed.content, parsed.data);
+  fs.writeFileSync(filePath, output, "utf-8");
+  return true;
+}
+
+/**
+ * Append a wiki-link reference to the end of a note.
+ * Adds it as a "Related" section if one doesn't exist, or appends to existing.
+ */
+export function appendLinkToNote(filePath: string, linkTarget: string): void {
+  const raw = fs.readFileSync(filePath, "utf-8");
+  const wikiLink = `[[${linkTarget}]]`;
+
+  // Check if link already exists in note
+  if (raw.includes(wikiLink)) {
+    return;
+  }
+
+  // Look for an existing "Related" or "See also" section
+  const relatedPattern = /^##?\s*(Related|See [Aa]lso|Links)\s*$/m;
+  const match = raw.match(relatedPattern);
+
+  let output: string;
+  if (match && match.index !== undefined) {
+    // Append under the existing section
+    const insertPos = match.index + match[0].length;
+    output = raw.slice(0, insertPos) + `\n- ${wikiLink}` + raw.slice(insertPos);
+  } else {
+    // Add a new "Related" section at the end
+    const trimmed = raw.trimEnd();
+    output = `${trimmed}\n\n## Related\n\n- ${wikiLink}\n`;
+  }
+
+  fs.writeFileSync(filePath, output, "utf-8");
 }

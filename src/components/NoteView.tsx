@@ -4,101 +4,144 @@ import type { VaultNote } from "../lib/vault.js";
 import {
   parseMarkdown,
   segmentsToText,
-  wordWrap,
+  wordWrapSegments,
   type MarkdownLine,
   type InlineSegment,
 } from "../lib/markdown.js";
+import {
+  ACCENT,
+  ACCENT_SECONDARY,
+  ACCENT_TERTIARY,
+  TEXT_MUTED,
+  TEXT_DIM,
+  TEXT_SECONDARY,
+  HEADING_H1_COLOR,
+  HEADING_H2_COLOR,
+  HEADING_H3_COLOR,
+  HEADING_MINOR_COLOR,
+  CODE_COLOR,
+  LINK_COLOR,
+  WIKILINK_COLOR,
+  BLOCKQUOTE_COLOR,
+  HIGHLIGHT_COLOR,
+  SEPARATOR_THIN,
+  SEPARATOR_DOT,
+  BULLET,
+  CHECKBOX_DONE,
+  CHECKBOX_EMPTY,
+  CODE_TOP_LEFT,
+  CODE_BOTTOM_LEFT,
+  CODE_TOP_RIGHT,
+  CODE_BOTTOM_RIGHT,
+  CODE_HORIZONTAL,
+  CODE_VERTICAL,
+  VERTICAL_BAR,
+  CALLOUT_ICONS,
+  COLOR_WARNING,
+  COLOR_ERROR,
+  COLOR_SUCCESS,
+  COLOR_INFO,
+  ICON_DOT,
+  ICON_BOOKMARK,
+  repeat,
+} from "../theme.js";
 
 interface NoteViewProps {
   note: VaultNote | null;
   width: number;
   height: number;
   scrollOffset: number;
+  isBookmarked?: boolean;
 }
 
-export function NoteView({ note, width, height, scrollOffset }: NoteViewProps) {
+export function NoteView({ note, width, height, scrollOffset, isBookmarked }: NoteViewProps) {
   if (!note) {
     return (
       <Box
         flexDirection="column"
         width={width}
         height={height}
-        borderStyle="single"
-        borderColor="gray"
         alignItems="center"
         justifyContent="center"
       >
-        <Text dimColor>No note selected</Text>
-        <Text dimColor>Use arrow keys to navigate</Text>
-        <Text dimColor>Press Enter to open a note</Text>
+        <Text color={TEXT_DIM}>{"\u25C7"} No note selected</Text>
+        <Text> </Text>
+        <Text color={TEXT_DIM}>Navigate with j/k, open with Enter</Text>
+        <Text color={TEXT_DIM}>Press ? for help</Text>
       </Box>
     );
   }
 
-  const maxWidth = width - 4; // account for border + padding
+  const maxWidth = width - 4;
   const parsed = note.content ? parseMarkdown(note.content) : [];
 
-  // Expand word-wrapped paragraphs into multiple display lines
   const displayLines = expandLines(parsed, maxWidth);
-  const maxVisible = height - 4; // header + border + footer
+  const maxVisible = height - 3; // header + separator + scroll
   const clampedOffset = Math.min(scrollOffset, Math.max(0, displayLines.length - maxVisible));
   const visibleLines = displayLines.slice(clampedOffset, clampedOffset + maxVisible);
 
+  // Scroll progress
+  const total = displayLines.length;
+  const progress = total <= maxVisible
+    ? ""
+    : `${Math.round(((clampedOffset + maxVisible) / total) * 100)}%`;
+
+  // Scroll bar
+  const showScrollbar = total > maxVisible;
+  const thumbSize = Math.max(1, Math.round((maxVisible / total) * maxVisible));
+  const scrollRatio = total > maxVisible
+    ? clampedOffset / (total - maxVisible)
+    : 0;
+  const thumbPos = Math.floor(scrollRatio * (maxVisible - thumbSize));
+
   return (
-    <Box
-      flexDirection="column"
-      width={width}
-      height={height}
-      borderStyle="single"
-      borderColor="gray"
-    >
+    <Box flexDirection="column" width={width} height={height}>
       {/* Header */}
-      <Box paddingX={1} justifyContent="space-between">
-        <Text bold color="green">
-          {note.name}
-        </Text>
-        {note.tags && note.tags.length > 0 && (
-          <Text dimColor>
-            {note.tags.map((t) => `#${t}`).join(" ")}
-          </Text>
+      <Box paddingX={2} height={1} justifyContent="space-between">
+        <Box>
+          <Text color={HEADING_H1_COLOR} bold>{"\u25C6"} </Text>
+          <Text bold>{note.name}</Text>
+          {isBookmarked && <Text color={ACCENT_SECONDARY}> {ICON_BOOKMARK}</Text>}
+        </Box>
+        <Box gap={2}>
+          {note.tags && note.tags.length > 0 && (
+            <Text color={ACCENT_TERTIARY}>
+              {note.tags.map((t) => `#${t}`).join("  ")}
+            </Text>
+          )}
+          {progress && <Text color={TEXT_DIM}>{progress}</Text>}
+        </Box>
+      </Box>
+
+      {/* Separator */}
+      <Box paddingX={2} height={1}>
+        <Text color={TEXT_DIM}>{repeat(SEPARATOR_THIN, Math.max(0, width - 4))}</Text>
+      </Box>
+
+      {/* Content with optional scrollbar */}
+      <Box flexDirection="row" flexGrow={1}>
+        <Box flexDirection="column" paddingLeft={2} paddingRight={showScrollbar ? 1 : 2} width={showScrollbar ? width - 1 : width}>
+          {visibleLines.map((line, i) => (
+            <MarkdownLineView key={`${clampedOffset + i}`} line={line} maxWidth={showScrollbar ? maxWidth - 1 : maxWidth} />
+          ))}
+        </Box>
+        {showScrollbar && (
+          <Box flexDirection="column" width={1}>
+            {Array.from({ length: maxVisible }, (_, i) => {
+              const inThumb = i >= thumbPos && i < thumbPos + thumbSize;
+              return (
+                <Text key={i} color={inThumb ? ACCENT : TEXT_DIM}>
+                  {inThumb ? "\u2588" : "\u2506"}
+                </Text>
+              );
+            })}
+          </Box>
         )}
       </Box>
-
-      {/* Frontmatter bar */}
-      {note.frontmatter && Object.keys(note.frontmatter).length > 0 && (
-        <Box paddingX={1}>
-          <Text dimColor>
-            {Object.entries(note.frontmatter)
-              .filter(([k]) => k !== "tags")
-              .map(([k, v]) => `${k}: ${String(v)}`)
-              .join(" | ")}
-          </Text>
-        </Box>
-      )}
-
-      {/* Content */}
-      <Box flexDirection="column" paddingX={1} flexGrow={1}>
-        {visibleLines.map((line, i) => (
-          <MarkdownLineView key={`${clampedOffset + i}`} line={line} maxWidth={maxWidth} />
-        ))}
-      </Box>
-
-      {/* Scroll indicator */}
-      {displayLines.length > maxVisible && (
-        <Box paddingX={1} justifyContent="flex-end">
-          <Text dimColor>
-            {clampedOffset + 1}-
-            {Math.min(clampedOffset + maxVisible, displayLines.length)}/{displayLines.length}
-          </Text>
-        </Box>
-      )}
     </Box>
   );
 }
 
-/**
- * Exported for App.tsx to compute total line count for scroll clamping.
- */
 export function computeDisplayLineCount(content: string, maxWidth: number): number {
   const parsed = parseMarkdown(content);
   return expandLines(parsed, maxWidth).length;
@@ -113,12 +156,9 @@ function expandLines(lines: MarkdownLine[], maxWidth: number): MarkdownLine[] {
     if (line.type === "paragraph" || line.type === "callout-body") {
       const text = segmentsToText(line.segments);
       if (text.length > maxWidth) {
-        const wrapped = wordWrap(text, maxWidth);
-        for (const w of wrapped) {
-          // Re-parse each wrapped line to preserve inline segments
-          // This is a simplification — for very long segments, it
-          // loses segment boundaries at wrap points. Acceptable tradeoff.
-          result.push({ ...line, segments: [{ kind: "text", text: w }] });
+        const wrappedLines = wordWrapSegments(line.segments, maxWidth);
+        for (const segments of wrappedLines) {
+          result.push({ ...line, segments });
         }
         continue;
       }
@@ -129,6 +169,24 @@ function expandLines(lines: MarkdownLine[], maxWidth: number): MarkdownLine[] {
   return result;
 }
 
+// ─── Callout styling ───
+
+const CALLOUT_COLORS: Record<string, string> = {
+  note: COLOR_INFO, info: COLOR_INFO,
+  tip: COLOR_SUCCESS, hint: COLOR_SUCCESS,
+  important: "#e879f9",
+  warning: COLOR_WARNING, caution: COLOR_WARNING,
+  danger: COLOR_ERROR, error: COLOR_ERROR,
+  bug: COLOR_ERROR,
+  example: "#e879f9",
+  quote: BLOCKQUOTE_COLOR,
+  abstract: ACCENT_TERTIARY, summary: ACCENT_TERTIARY,
+  todo: ACCENT_TERTIARY,
+  success: COLOR_SUCCESS, check: COLOR_SUCCESS, done: COLOR_SUCCESS,
+  question: COLOR_WARNING, help: COLOR_WARNING, faq: COLOR_WARNING,
+  failure: COLOR_ERROR, fail: COLOR_ERROR, missing: COLOR_ERROR,
+};
+
 // ─── Line Renderer ───
 
 interface MarkdownLineViewProps {
@@ -136,118 +194,114 @@ interface MarkdownLineViewProps {
   maxWidth: number;
 }
 
-// Callout styling per type
-const CALLOUT_STYLES: Record<string, { icon: string; color: string }> = {
-  note: { icon: "i", color: "blue" },
-  info: { icon: "i", color: "blue" },
-  tip: { icon: "*", color: "green" },
-  hint: { icon: "*", color: "green" },
-  important: { icon: "!", color: "magenta" },
-  warning: { icon: "!", color: "yellow" },
-  caution: { icon: "!", color: "yellow" },
-  danger: { icon: "x", color: "red" },
-  error: { icon: "x", color: "red" },
-  bug: { icon: "~", color: "red" },
-  example: { icon: ">", color: "magenta" },
-  quote: { icon: '"', color: "gray" },
-  abstract: { icon: "=", color: "cyan" },
-  summary: { icon: "=", color: "cyan" },
-  todo: { icon: "o", color: "cyan" },
-  success: { icon: "v", color: "green" },
-  check: { icon: "v", color: "green" },
-  done: { icon: "v", color: "green" },
-  question: { icon: "?", color: "yellow" },
-  help: { icon: "?", color: "yellow" },
-  faq: { icon: "?", color: "yellow" },
-  failure: { icon: "x", color: "red" },
-  fail: { icon: "x", color: "red" },
-  missing: { icon: "x", color: "red" },
-};
-
 function MarkdownLineView({ line, maxWidth }: MarkdownLineViewProps) {
   switch (line.type) {
     case "h1":
       return (
-        <Text bold color="magenta">
-          {"# "}<InlineText segments={line.segments} />
-        </Text>
+        <Box flexDirection="column">
+          <Text bold color={HEADING_H1_COLOR}>
+            <InlineText segments={line.segments} />
+          </Text>
+          <Text color={HEADING_H1_COLOR}>
+            {repeat(SEPARATOR_THIN, Math.min(segmentsToText(line.segments).length + 2, maxWidth))}
+          </Text>
+        </Box>
       );
     case "h2":
       return (
-        <Text bold color="blue">
-          {"## "}<InlineText segments={line.segments} />
+        <Text bold color={HEADING_H2_COLOR}>
+          {SEPARATOR_DOT + " "}<InlineText segments={line.segments} />
         </Text>
       );
     case "h3":
       return (
-        <Text bold color="cyan">
-          {"### "}<InlineText segments={line.segments} />
+        <Text bold color={HEADING_H3_COLOR}>
+          {"  "}<InlineText segments={line.segments} />
         </Text>
       );
     case "h4":
     case "h5":
     case "h6":
       return (
-        <Text bold dimColor>
-          {"#".repeat(Number(line.type[1]))}{" "}<InlineText segments={line.segments} />
+        <Text bold color={HEADING_MINOR_COLOR}>
+          {"  "}<InlineText segments={line.segments} />
         </Text>
       );
 
-    case "code-start":
+    case "code-start": {
+      const langLabel = line.language ? ` ${line.language} ` : "";
+      const lineWidth = Math.min(maxWidth - 2, 60);
+      const afterLabel = lineWidth - langLabel.length;
       return (
-        <Text color="gray">
-          {"\u250C" + "\u2500".repeat(Math.min(maxWidth - 2, 40))}
-          {line.language ? <Text color="gray" dimColor>{` ${line.language}`}</Text> : null}
+        <Text color={TEXT_DIM}>
+          {CODE_TOP_LEFT}{repeat(CODE_HORIZONTAL, afterLabel > 0 ? afterLabel : lineWidth)}
+          {langLabel ? <Text color={ACCENT_TERTIARY}>{langLabel}</Text> : null}
+          {langLabel && afterLabel > 0 ? "" : ""}
         </Text>
       );
+    }
     case "code":
       return (
-        <Text color="green">
-          {"\u2502 "}<InlineText segments={line.segments} />
+        <Text>
+          <Text color={TEXT_DIM}>{CODE_VERTICAL} </Text>
+          <Text color={CODE_COLOR}><InlineText segments={line.segments} /></Text>
         </Text>
       );
     case "code-end":
       return (
-        <Text color="gray">
-          {"\u2514" + "\u2500".repeat(Math.min(maxWidth - 2, 40))}
+        <Text color={TEXT_DIM}>
+          {CODE_BOTTOM_LEFT + repeat(CODE_HORIZONTAL, Math.min(maxWidth - 2, 60))}
         </Text>
       );
 
     case "blockquote": {
       const depth = line.quoteDepth ?? 1;
-      const prefix = "\u2502 ".repeat(depth);
+      const bars: React.ReactNode[] = [];
+      for (let d = 0; d < depth; d++) {
+        bars.push(
+          <Text key={d} color={d === 0 ? ACCENT : TEXT_DIM}>{VERTICAL_BAR}</Text>,
+          <Text key={`s${d}`}> </Text>,
+        );
+      }
       return (
-        <Text color="gray" italic>
-          {prefix}<InlineText segments={line.segments} />
+        <Text>
+          {bars}
+          <Text color={BLOCKQUOTE_COLOR} italic><InlineText segments={line.segments} /></Text>
         </Text>
       );
     }
 
     case "callout-start": {
-      const style = CALLOUT_STYLES[line.calloutType ?? "note"] ?? CALLOUT_STYLES.note!;
+      const type = line.calloutType ?? "note";
+      const color = CALLOUT_COLORS[type] ?? COLOR_INFO;
+      const icon = CALLOUT_ICONS[type] ?? "\u2139";
       return (
-        <Text color={style.color} bold>
-          {`[${style.icon}] `}<InlineText segments={line.segments} />
+        <Text color={color} bold>
+          {icon}{" "}<InlineText segments={line.segments} />
         </Text>
       );
     }
     case "callout-body": {
-      const style = CALLOUT_STYLES[line.calloutType ?? "note"] ?? CALLOUT_STYLES.note!;
+      const type = line.calloutType ?? "note";
+      const color = CALLOUT_COLORS[type] ?? COLOR_INFO;
       return (
-        <Text color={style.color}>
-          {"\u2502 "}<InlineText segments={line.segments} />
+        <Text>
+          <Text color={color}>{VERTICAL_BAR} </Text>
+          <InlineText segments={line.segments} />
         </Text>
       );
     }
 
     case "checkbox": {
       const indent = "  ".repeat(line.indent ?? 0);
-      const marker = line.checked ? "[x]" : "[ ]";
+      const marker = line.checked ? CHECKBOX_DONE : CHECKBOX_EMPTY;
+      const markerColor = line.checked ? COLOR_SUCCESS : TEXT_DIM;
       return (
         <Text>
-          {indent}{marker}{" "}
+          <Text>{indent}</Text>
+          <Text color={markerColor}>{marker} </Text>
           {line.checked ? (
-            <Text strikethrough dimColor><InlineText segments={line.segments} /></Text>
+            <Text strikethrough color={TEXT_MUTED}><InlineText segments={line.segments} /></Text>
           ) : (
             <InlineText segments={line.segments} />
           )}
@@ -257,9 +311,12 @@ function MarkdownLineView({ line, maxWidth }: MarkdownLineViewProps) {
 
     case "list-item": {
       const indent = "  ".repeat(line.indent ?? 0);
+      const bulletColor = line.indent === 0 ? ACCENT : (line.indent === 1 ? ACCENT_TERTIARY : TEXT_DIM);
       return (
         <Text>
-          {indent}{"* "}<InlineText segments={line.segments} />
+          <Text>{indent}</Text>
+          <Text color={bulletColor}>{BULLET} </Text>
+          <InlineText segments={line.segments} />
         </Text>
       );
     }
@@ -267,29 +324,35 @@ function MarkdownLineView({ line, maxWidth }: MarkdownLineViewProps) {
       const indent = "  ".repeat(line.indent ?? 0);
       return (
         <Text>
-          {indent}{line.ordinal ?? 1}{". "}<InlineText segments={line.segments} />
+          <Text>{indent}</Text>
+          <Text color={ACCENT}>{line.ordinal ?? 1}. </Text>
+          <InlineText segments={line.segments} />
         </Text>
       );
     }
 
     case "table-header": {
       if (!line.cells) return <Text> </Text>;
-      return <TableRow cells={line.cells} bold maxWidth={maxWidth} />;
+      return <TableRow cells={line.cells} isHeader maxWidth={maxWidth} />;
     }
     case "table-separator": {
       return (
-        <Text dimColor>
-          {"\u2500".repeat(Math.min(maxWidth, 60))}
+        <Text color={TEXT_DIM}>
+          {repeat(SEPARATOR_THIN, Math.min(maxWidth, 60))}
         </Text>
       );
     }
     case "table-row": {
       if (!line.cells) return <Text> </Text>;
-      return <TableRow cells={line.cells} bold={false} maxWidth={maxWidth} />;
+      return <TableRow cells={line.cells} isHeader={false} maxWidth={maxWidth} />;
     }
 
     case "hr":
-      return <Text dimColor>{"\u2500".repeat(Math.min(maxWidth, 40))}</Text>;
+      return (
+        <Text color={TEXT_DIM}>
+          {repeat(SEPARATOR_DOT + " ", Math.min(Math.floor(maxWidth / 2), 30))}
+        </Text>
+      );
 
     case "empty":
       return <Text> </Text>;
@@ -316,21 +379,21 @@ function InlineText({ segments }: InlineTextProps) {
           case "bold":
             return <Text key={i} bold>{seg.text}</Text>;
           case "italic":
-            return <Text key={i} italic>{seg.text}</Text>;
+            return <Text key={i} italic color={TEXT_SECONDARY}>{seg.text}</Text>;
           case "bold-italic":
             return <Text key={i} bold italic>{seg.text}</Text>;
           case "code":
-            return <Text key={i} color="green">{seg.text}</Text>;
+            return <Text key={i} color={CODE_COLOR}>{`\`${seg.text}\``}</Text>;
           case "strikethrough":
-            return <Text key={i} strikethrough dimColor>{seg.text}</Text>;
+            return <Text key={i} strikethrough color={TEXT_MUTED}>{seg.text}</Text>;
           case "highlight":
-            return <Text key={i} backgroundColor="yellow" color="black">{seg.text}</Text>;
+            return <Text key={i} bold color={HIGHLIGHT_COLOR}>{seg.text}</Text>;
           case "link":
-            return <Text key={i} color="blue" underline>{seg.text}</Text>;
+            return <Text key={i} color={LINK_COLOR} underline>{seg.text}</Text>;
           case "wiki-link":
-            return <Text key={i} color="cyan" underline>{seg.text}</Text>;
+            return <Text key={i} color={WIKILINK_COLOR} bold>{seg.text}</Text>;
           case "image":
-            return <Text key={i} dimColor>[img: {seg.alt}]</Text>;
+            return <Text key={i} color={TEXT_MUTED} italic>[{seg.alt}]</Text>;
           case "text":
           default:
             return <Text key={i}>{seg.text}</Text>;
@@ -344,11 +407,11 @@ function InlineText({ segments }: InlineTextProps) {
 
 interface TableRowProps {
   cells: InlineSegment[][];
-  bold: boolean;
+  isHeader: boolean;
   maxWidth: number;
 }
 
-function TableRow({ cells, bold, maxWidth }: TableRowProps) {
+function TableRow({ cells, isHeader, maxWidth }: TableRowProps) {
   const colWidth = Math.max(8, Math.floor((maxWidth - cells.length - 1) / cells.length));
 
   return (
@@ -361,9 +424,11 @@ function TableRow({ cells, bold, maxWidth }: TableRowProps) {
 
         return (
           <Box key={i} width={colWidth + 1}>
-            <Text bold={bold}>
+            <Text bold={isHeader} color={isHeader ? ACCENT : undefined}>
               {padded}
-              {i < cells.length - 1 ? "\u2502" : ""}
+              {i < cells.length - 1 ? (
+                <Text color={TEXT_DIM}>{VERTICAL_BAR}</Text>
+              ) : null}
             </Text>
           </Box>
         );

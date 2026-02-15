@@ -2,6 +2,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import type { VaultNote } from "../lib/vault.js";
 import type { FuzzyResult } from "../lib/fuzzy.js";
+import { ACCENT, ACCENT_SECONDARY, ACCENT_TERTIARY, TEXT_MUTED, TEXT_DIM, SEPARATOR_THIN, ICON_CURSOR, repeat } from "../theme.js";
 
 interface FuzzyFinderProps {
   query: string;
@@ -9,9 +10,14 @@ interface FuzzyFinderProps {
   selectedIndex: number;
   width: number;
   height: number;
-  /** "name" or "content" search mode */
-  searchMode?: "name" | "content";
+  searchMode?: "name" | "content" | "semantic";
 }
+
+const MODE_LABELS: Record<string, { label: string; color: string }> = {
+  name: { label: "NAME", color: ACCENT },
+  content: { label: "CONTENT", color: ACCENT_SECONDARY },
+  semantic: { label: "SEMANTIC", color: ACCENT_TERTIARY },
+};
 
 export function FuzzyFinder({
   query,
@@ -21,13 +27,15 @@ export function FuzzyFinder({
   height,
   searchMode = "name",
 }: FuzzyFinderProps) {
-  const maxVisible = height - 4; // header + input + border
+  const maxVisible = height - 4;
   let scrollOffset = 0;
   if (selectedIndex >= maxVisible) {
     scrollOffset = selectedIndex - maxVisible + 1;
   }
 
   const visibleResults = results.slice(scrollOffset, scrollOffset + maxVisible);
+  const modeInfo = MODE_LABELS[searchMode] ?? MODE_LABELS.name!;
+  const nextMode = searchMode === "name" ? "content" : searchMode === "content" ? "semantic" : "name";
 
   return (
     <Box
@@ -35,21 +43,25 @@ export function FuzzyFinder({
       width={width}
       height={height}
       borderStyle="round"
-      borderColor="yellow"
+      borderColor={modeInfo.color}
     >
       {/* Search input */}
-      <Box paddingX={1}>
-        <Text color="yellow" bold>
-          {"> "}
+      <Box paddingX={1} height={1}>
+        <Text backgroundColor={modeInfo.color} color="#1f2937" bold>
+          {` ${modeInfo.label} `}
         </Text>
+        <Text> </Text>
         <Text>{query}</Text>
-        <Text color="yellow">|</Text>
-        <Text dimColor>
-          {" "}
-          {results.length} result{results.length !== 1 ? "s" : ""}
-          {" "}
-          ({searchMode === "content" ? "content" : "name"})
+        <Text color={modeInfo.color}>{ICON_CURSOR}</Text>
+        <Box flexGrow={1} />
+        <Text color={TEXT_DIM}>
+          {results.length} {searchMode === "content" ? "files" : searchMode === "semantic" ? "matches" : "notes"}
         </Text>
+      </Box>
+
+      {/* Separator */}
+      <Box paddingX={1} height={1}>
+        <Text color={TEXT_DIM}>{repeat(SEPARATOR_THIN, Math.max(0, width - 4))}</Text>
       </Box>
 
       {/* Results */}
@@ -61,40 +73,34 @@ export function FuzzyFinder({
 
           return (
             <Box key={note.path}>
-              <Text
-                inverse={isSelected}
-                bold={isSelected}
-                color={isSelected ? "cyan" : undefined}
-              >
-                {isSelected ? "> " : "  "}
+              <Text color={isSelected ? modeInfo.color : undefined} bold={isSelected}>
+                {isSelected ? "\u25B8 " : "  "}
               </Text>
-              <Text
-                inverse={isSelected}
-                bold={isSelected}
-                color={isSelected ? "cyan" : undefined}
-              >
+              <Text color={isSelected ? modeInfo.color : undefined} bold={isSelected}>
                 <HighlightedText
                   text={note.name}
                   matches={result.matches}
                   isSelected={isSelected}
+                  highlightColor={ACCENT_SECONDARY}
                 />
               </Text>
-              <Text inverse={isSelected} dimColor={!isSelected}>
-                {" "}
-                {note.relativePath !== note.name + ".md" ? note.relativePath : ""}
-              </Text>
+              {note.relativePath !== note.name + ".md" && (
+                <Text color={TEXT_DIM}>
+                  {"  "}{note.relativePath}
+                </Text>
+              )}
             </Box>
           );
         })}
       </Box>
 
       {/* Footer */}
-      <Box paddingX={1} justifyContent="space-between">
-        <Text dimColor>
-          Enter:open  Ctrl+S:toggle name/content  Esc:close
+      <Box paddingX={1} height={1} justifyContent="space-between">
+        <Text color={TEXT_DIM}>
+          Enter:open  ^S:{nextMode}  Esc:close
         </Text>
         {results.length > maxVisible && (
-          <Text dimColor>
+          <Text color={TEXT_DIM}>
             {scrollOffset + 1}-{Math.min(scrollOffset + maxVisible, results.length)}/{results.length}
           </Text>
         )}
@@ -107,9 +113,10 @@ interface HighlightedTextProps {
   text: string;
   matches: number[];
   isSelected: boolean;
+  highlightColor: string;
 }
 
-function HighlightedText({ text, matches, isSelected }: HighlightedTextProps) {
+function HighlightedText({ text, matches, isSelected, highlightColor }: HighlightedTextProps) {
   if (matches.length === 0) {
     return <Text>{text}</Text>;
   }
@@ -124,7 +131,7 @@ function HighlightedText({ text, matches, isSelected }: HighlightedTextProps) {
     if (isMatch !== currentIsMatch && current) {
       parts.push(
         currentIsMatch ? (
-          <Text key={`m${i}`} color="yellow" bold underline>
+          <Text key={`m${i}`} color={highlightColor} bold underline>
             {current}
           </Text>
         ) : (
@@ -140,7 +147,7 @@ function HighlightedText({ text, matches, isSelected }: HighlightedTextProps) {
   if (current) {
     parts.push(
       currentIsMatch ? (
-        <Text key="mlast" color="yellow" bold underline>
+        <Text key="mlast" color={highlightColor} bold underline>
           {current}
         </Text>
       ) : (

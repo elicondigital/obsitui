@@ -495,3 +495,133 @@ export function wordWrap(text: string, width: number): string[] {
 
   return lines.length > 0 ? lines : [text];
 }
+
+/**
+ * Word-wrap inline segments to a given width, preserving formatting.
+ *
+ * Returns an array of segment arrays (one per wrapped line).
+ * Splits at word boundaries within segments while keeping each
+ * segment's kind intact across the split.
+ */
+export function wordWrapSegments(
+  segments: InlineSegment[],
+  width: number,
+): InlineSegment[][] {
+  const totalLen = segments.reduce((sum, s) => sum + segmentText(s).length, 0);
+  if (totalLen <= width) return [segments];
+
+  // Tokenize all segments into words that carry their formatting
+  interface Token {
+    text: string;
+    kind: InlineSegment["kind"];
+    // Extra fields for link/wiki-link/image
+    target?: string;
+    alt?: string;
+  }
+
+  const tokens: Token[] = [];
+  for (const seg of segments) {
+    const txt = segmentText(seg);
+    const kind = seg.kind;
+    const target = "target" in seg ? seg.target : undefined;
+    const alt = seg.kind === "image" ? seg.alt : undefined;
+
+    // Split on whitespace, keeping the whitespace tokens
+    const parts = txt.split(/(\s+)/);
+    for (const part of parts) {
+      if (part.length > 0) {
+        tokens.push({ text: part, kind, target, alt });
+      }
+    }
+  }
+
+  // Build lines from tokens
+  const lines: InlineSegment[][] = [];
+  let currentLine: InlineSegment[] = [];
+  let lineLen = 0;
+
+  const flushLine = () => {
+    if (currentLine.length > 0) {
+      lines.push(mergeAdjacentSegments(currentLine));
+      currentLine = [];
+      lineLen = 0;
+    }
+  };
+
+  for (const token of tokens) {
+    const isWhitespace = /^\s+$/.test(token.text);
+
+    if (lineLen + token.text.length > width && lineLen > 0 && !isWhitespace) {
+      flushLine();
+      // Skip leading whitespace on new line
+      if (isWhitespace) continue;
+    }
+
+    // Skip leading whitespace on a fresh line
+    if (lineLen === 0 && isWhitespace) continue;
+
+    currentLine.push(tokenToSegment(token));
+    lineLen += token.text.length;
+  }
+
+  flushLine();
+  return lines.length > 0 ? lines : [segments];
+}
+
+function segmentText(seg: InlineSegment): string {
+  if (seg.kind === "image") return `[img: ${seg.alt}]`;
+  return seg.text;
+}
+
+interface TokenLike {
+  text: string;
+  kind: InlineSegment["kind"];
+  target?: string;
+  alt?: string;
+}
+
+function tokenToSegment(token: TokenLike): InlineSegment {
+  switch (token.kind) {
+    case "link":
+      return { kind: "link", text: token.text, target: token.target ?? "" };
+    case "wiki-link":
+      return { kind: "wiki-link", text: token.text, target: token.target ?? "" };
+    case "image":
+      return { kind: "image", alt: token.alt ?? token.text };
+    default:
+      return { kind: token.kind, text: token.text } as InlineSegment;
+  }
+}
+
+/**
+ * Merge adjacent segments of the same kind into one segment.
+ */
+function mergeAdjacentSegments(segments: InlineSegment[]): InlineSegment[] {
+  if (segments.length <= 1) return segments;
+
+  const merged: InlineSegment[] = [segments[0]!];
+
+  for (let i = 1; i < segments.length; i++) {
+    const prev = merged[merged.length - 1]!;
+    const cur = segments[i]!;
+
+    // Merge if same kind (and same target for links)
+    if (
+      prev.kind === cur.kind &&
+      prev.kind !== "image" &&
+      cur.kind !== "image"
+    ) {
+      const prevTarget = "target" in prev ? prev.target : undefined;
+      const curTarget = "target" in cur ? cur.target : undefined;
+      if (prevTarget === curTarget) {
+        // Merge by concatenating text
+        const mergedSeg = { ...prev, text: prev.text + cur.text } as InlineSegment;
+        merged[merged.length - 1] = mergedSeg;
+        continue;
+      }
+    }
+    merged.push(cur);
+  }
+
+  return merged;
+}

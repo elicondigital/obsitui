@@ -58,20 +58,20 @@ export function findDailyFolder(vaultPath: string): string | null {
 
 /**
  * Get or create today's daily note.
- * Returns the loaded VaultNote.
+ * Returns the loaded VaultNote and whether it was newly created.
  */
 export function getOrCreateDailyNote(
   vaultPath: string,
   vault: VaultFolder,
   date: Date = new Date(),
-): VaultNote {
+): { note: VaultNote; created: boolean } {
   const dateStr = formatDailyDate(date);
   const allNotes = flattenNotes(vault);
 
   // Check if daily note already exists
   const existing = allNotes.find((n) => n.name === dateStr);
   if (existing) {
-    return loadNote(existing);
+    return { note: loadNote(existing), created: false };
   }
 
   // Find or create daily folder
@@ -111,7 +111,7 @@ tags: [daily]
     name: dateStr,
   };
 
-  return loadNote(note);
+  return { note: loadNote(note), created: true };
 }
 
 /**

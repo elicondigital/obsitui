@@ -1,5 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect } from "react";
 import { Box, Text } from "ink";
+import {
+  COLOR_INFO,
+  COLOR_SUCCESS,
+  COLOR_ERROR,
+  COLOR_WARNING,
+  TOAST_ICONS,
+} from "../theme.js";
 
 export interface ToastMessage {
   id: number;
@@ -13,25 +20,17 @@ interface ToastProps {
 }
 
 const COLORS: Record<ToastMessage["type"], string> = {
-  info: "blue",
-  success: "green",
-  error: "red",
-  warning: "yellow",
-};
-
-const ICONS: Record<ToastMessage["type"], string> = {
-  info: "i",
-  success: "v",
-  error: "x",
-  warning: "!",
+  info: COLOR_INFO,
+  success: COLOR_SUCCESS,
+  error: COLOR_ERROR,
+  warning: COLOR_WARNING,
 };
 
 export function Toast({ messages, onExpire }: ToastProps) {
   if (messages.length === 0) return null;
 
-  // Auto-expire messages after 3 seconds
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" gap={0}>
       {messages.map((msg) => (
         <ToastItem key={msg.id} message={msg} onExpire={onExpire} />
       ))}
@@ -51,13 +50,16 @@ function ToastItem({
     return () => clearTimeout(timer);
   }, [message.id, onExpire]);
 
+  const icon = TOAST_ICONS[message.type] ?? "\u2139";
+  const color = COLORS[message.type];
+
   return (
     <Box>
-      <Text color={COLORS[message.type]} bold>
-        [{ICONS[message.type]}]
+      <Text backgroundColor={color} color="#1f2937" bold>
+        {` ${icon} `}
       </Text>
-      <Text color={COLORS[message.type]}>
-        {" "}{message.text}
+      <Text color={color} bold>
+        {` ${message.text} `}
       </Text>
     </Box>
   );

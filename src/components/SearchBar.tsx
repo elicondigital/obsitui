@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Text } from "ink";
+import { ACCENT, ACCENT_SECONDARY, TEXT_MUTED, TEXT_DIM, ICON_CURSOR } from "../theme.js";
 
 interface SearchBarProps {
   query: string;
@@ -8,17 +9,18 @@ interface SearchBarProps {
 }
 
 export function SearchBar({ query, isActive, resultCount }: SearchBarProps) {
+  if (!isActive) return null;
+
   return (
-    <Box>
-      <Text color={isActive ? "yellow" : "gray"} bold={isActive}>
-        {isActive ? "/" : " "}
+    <Box height={1}>
+      <Text backgroundColor={ACCENT_SECONDARY} color="#1f2937" bold>
+        {" \u2315 "}
       </Text>
-      <Text color={isActive ? "white" : "gray"}>
-        {query || (isActive ? "" : "Press / to search")}
-      </Text>
-      {isActive && <Text color="yellow">_</Text>}
-      {query && resultCount !== undefined && (
-        <Text dimColor> ({resultCount} results)</Text>
+      <Text> </Text>
+      <Text>{query}</Text>
+      <Text color={ACCENT}>{ICON_CURSOR}</Text>
+      {resultCount !== undefined && (
+        <Text color={TEXT_DIM}>{"  "}{resultCount} results</Text>
       )}
     </Box>
   );

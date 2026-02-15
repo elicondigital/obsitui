@@ -1,5 +1,10 @@
 import type { VaultNote } from "./vault.js";
 
+export interface SerializedHistory {
+  paths: string[];
+  position: number;
+}
+
 /**
  * Simple navigation history stack.
  * Supports back (Ctrl+O) and forward (Ctrl+I) like Vim's jumplist.
@@ -57,11 +62,22 @@ export class NavigationHistory {
     return this.position < this.stack.length - 1;
   }
 
-  /** Serialize for state persistence across editor spawns. */
-  serialize(): { paths: string[]; position: number } {
+  /** Serialize history to paths for persistence across editor spawns. */
+  serialize(): SerializedHistory {
     return {
       paths: this.stack.map((n) => n.path),
       position: this.position,
     };
+  }
+
+  /** Restore history from serialized data and a lookup function. */
+  restore(data: SerializedHistory, lookup: (path: string) => VaultNote | undefined): void {
+    const resolved: VaultNote[] = [];
+    for (const p of data.paths) {
+      const note = lookup(p);
+      if (note) resolved.push(note);
+    }
+    this.stack = resolved;
+    this.position = Math.min(data.position, resolved.length - 1);
   }
 }

@@ -48,12 +48,21 @@ Daily Notes:
   d               Open/create today's daily note
   [ / ]           Previous/next daily note
 
+Bookmarks:
+  m               Open bookmarks panel (in browse mode)
+  B               Toggle bookmark (in view mode)
+
 Other:
   Ctrl+K          Command palette
   Ctrl+R          Refresh vault
   p               Toggle preview panel
   Esc             Cancel / go back
   q               Quit
+
+Notes:
+  - Vault auto-refreshes when files change on disk
+  - Templates are auto-detected from Obsidian config or Templates/ folder
+  - Bookmarks are stored in .obsitui.json in the vault root
 `);
     process.exit(0);
   }
