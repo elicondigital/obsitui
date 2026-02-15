@@ -4,6 +4,16 @@ A terminal UI for browsing and managing [Obsidian](https://obsidian.md) vaults -
 
 Built with [Ink](https://github.com/vadimdemedes/ink) (React for CLI) and TypeScript. Zero AI SDK dependencies -- all LLM calls use raw `fetch()`.
 
+## Screenshots
+
+![Vault browser with sidebar and preview](https://pbs.twimg.com/media/HBNXxnKakAAc_is?format=jpg&name=4096x4096)
+
+![Markdown rendering and note view](https://pbs.twimg.com/media/HBNX4DqacAAbmEX?format=jpg&name=4096x4096)
+
+![Graph view and AI features](https://pbs.twimg.com/media/HBNX_CwWQAAELrQ?format=jpg&name=4096x4096)
+
+![Vim editor and kanban board](https://pbs.twimg.com/media/HBNYUeEa4AAbIFw?format=jpg&name=4096x4096)
+
 ## Features
 
 ### Vault Browser
