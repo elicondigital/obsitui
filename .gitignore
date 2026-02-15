@@ -4,3 +4,16 @@ dist/
 *.d.ts
 *.js.map
 !jest.config.js
+
+# Environment & secrets
+.env
+.env.*
+
+# obsitui user config (may contain API keys)
+.obsitui.json
+
+# obsitui data (embeddings, chat history, summaries)
+.obsitui-index/
+
+# TypeScript build cache
+*.tsbuildinfo
