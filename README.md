@@ -54,7 +54,9 @@ Built with [Ink](https://github.com/vadimdemedes/ink) (React for CLI) and TypeSc
 - Empty state handling
 
 ### AI Features
-- **RAG Chat** (Ctrl+Y): Ask questions about your vault with `[[source]]` citations
+- **Vault Agent** (Ctrl+Y, Claude): Searches, reads and follows links across your vault to answer questions, with `[[source]]` citations. Ask it to edit, create, move or delete notes and it proposes changes
+- **Change Review** (Tab in chat): See every proposed change as a diff, tick the ones you want, apply, and undo the whole batch with `u`. The agent cannot write to your vault itself
+- **RAG Chat**: With OpenAI or Ollama, Ctrl+Y answers from retrieved notes, without tools
 - **Note Summarization** (`s`): 2-4 sentence summaries, cached by content hash
 - **Tag & Link Suggestions** (`S`): Accept with `a` to write directly to frontmatter/note
 - **Semantic Search**: Ctrl+S cycles name -> content -> semantic (with 300ms debounce)
@@ -137,7 +139,7 @@ Create `.obsitui.json` in your vault root for more control:
     "chatProvider": "anthropic",
     "embeddingProvider": "openai",
     "anthropicApiKey": "sk-...",
-    "anthropicModel": "claude-sonnet-4-20250514",
+    "anthropicModel": "claude-opus-5-6",
     "openaiApiKey": "sk-...",
     "openaiEmbeddingModel": "text-embedding-3-small",
     "openaiChatModel": "gpt-4o-mini",
@@ -178,13 +180,26 @@ Press `Ctrl+E` to build the embedding index. This is required for semantic searc
 | `Ctrl+K` | Command palette |
 | `Ctrl+G` | Graph view |
 | `Ctrl+S` | Cycle search modes (name/content/semantic) |
-| `Ctrl+Y` | AI chat (RAG) |
+| `Ctrl+Y` | AI chat / vault agent |
 | `Ctrl+E` | Build embedding index |
 | `Ctrl+X` | Quick capture to Inbox |
 | `Ctrl+B` | Kanban board |
 | `Ctrl+R` | Refresh vault |
 | `Ctrl+O` / `Ctrl+I` | History back / forward |
 | `q` | Quit |
+
+### Panes
+
+Chat docks beside your note when the terminal is wide enough. Press `Ctrl+W`, then:
+
+| Key | Action |
+|-----|--------|
+| `v` / `s` | Split notes side by side / stacked |
+| `w` | Next pane |
+| `h/j/k/l` | Pane in that direction |
+| `c` | Close the focused pane |
+| `o` | Keep only the focused pane |
+| `b` | Hide / show the sidebar |
 
 ### Browse Mode
 
@@ -262,7 +277,8 @@ Press `Ctrl+E` to build the embedding index. This is required for semantic searc
 |-----|--------|
 | `Ctrl+N` | New conversation |
 | `Ctrl+H` | Cycle history |
-| `Ctrl+W` | Delete conversation |
+| `Ctrl+T` | Delete conversation |
+| `Tab` | Review proposed changes |
 | `Ctrl+U` / `Ctrl+D` | Scroll up / down |
 | `Ctrl+E` | Snap to bottom |
 | `Esc` | Close |
@@ -345,7 +361,7 @@ npx vitest
 
 ### Test Coverage
 
-301 tests across 20 files covering: vault scanning, markdown parsing, fuzzy search, vim editor (61 tests), graph building, daily notes, file operations, caching, bookmarks, templates, kanban, pomodoro, capture, outline, AI config, embeddings, summarization, and chat history.
+387 tests across 28 files covering: vault scanning, markdown parsing, fuzzy search, vim editor (61 tests), graph building, daily notes, file operations, caching, bookmarks, templates, kanban, pomodoro, capture, outline, AI config, embeddings, summarization, and chat history.
 
 ## Obsidian Compatibility
 
@@ -356,7 +372,7 @@ obsitui reads your existing Obsidian configuration from the `.obsidian/` folder:
 - **Periodic notes** -- reads periodic-notes plugin config
 - **Templater** -- reads templater-obsidian plugin config
 
-Your vault files are never modified unless you explicitly perform a write action (create, rename, delete, edit, accept AI suggestion, or capture).
+Your vault files are never modified unless you explicitly perform a write action (create, rename, delete, edit, accept AI suggestion, apply AI changes, or capture). Renaming a note also updates the `[[links]]` to it in other notes, and deleted notes go to `.trash`.
 
 ## License
 

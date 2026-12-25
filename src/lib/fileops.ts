@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import matter from "gray-matter";
+import type { VaultNote } from "./vault.js";
+import { insertTag } from "./frontmatter.js";
+import { planLinkUpdates } from "./links.js";
 
 /**
  * Create a new note in the vault.
@@ -41,53 +43,59 @@ tags: []
 }
 
 /**
- * Rename a note. Updates the file on disk.
+ * Rename a note within its folder and update every [[wiki-link]] to it.
  */
-export function renameNote(
-  oldPath: string,
+export function renameNoteWithLinks(
+  notes: VaultNote[],
+  note: VaultNote,
   newName: string,
-): string {
-  const dir = path.dirname(oldPath);
-  const ext = path.extname(oldPath);
-  const newPath = path.join(dir, `${newName}${ext}`);
-
-  if (fs.existsSync(newPath)) {
+): { newPath: string; updated: string[] } {
+  if (!newName.trim() || /[\\/[\]#^|]/.test(newName)) {
+    throw new Error("Invalid note name: it cannot be empty or contain / \\ [ ] # ^ |");
+  }
+  const ext = path.extname(note.path);
+  const newPath = path.join(path.dirname(note.path), `${newName}${ext}`);
+  const newRel = path.join(path.dirname(note.relativePath), `${newName}${ext}`);
+  const caseOnly = newPath.toLowerCase() === note.path.toLowerCase();
+  if (fs.existsSync(newPath) && !caseOnly) {
     throw new Error(`File already exists: ${newName}${ext}`);
   }
 
-  fs.renameSync(oldPath, newPath);
-  return newPath;
+  const absolute = new Map(notes.map((n) => [n.relativePath, n.path]));
+  const edits = planLinkUpdates(notes, note.relativePath, newRel, (n) => {
+    try {
+      return fs.readFileSync(n.path, "utf-8");
+    } catch {
+      return null;
+    }
+  });
+
+  fs.renameSync(note.path, newPath);
+  const updated: string[] = [];
+  for (const edit of edits) {
+    const self = edit.relativePath === note.relativePath;
+    fs.writeFileSync(self ? newPath : absolute.get(edit.relativePath)!, edit.after, "utf-8");
+    if (!self) updated.push(edit.relativePath);
+  }
+  return { newPath, updated };
 }
 
 /**
- * Delete a note (move to .trash if Obsidian-style, otherwise unlink).
+ * Delete a note by moving it to the vault's .trash folder.
  * Deduplicates file names in .trash to avoid overwrites.
+ * Returns where the note ended up.
  */
-export function deleteNote(
-  vaultPath: string,
-  notePath: string,
-): void {
+export function deleteNote(vaultPath: string, notePath: string): string {
   const trashDir = path.join(vaultPath, ".trash");
+  fs.mkdirSync(trashDir, { recursive: true });
 
-  if (fs.existsSync(trashDir)) {
-    const fileName = path.basename(notePath);
-    let trashPath = path.join(trashDir, fileName);
-
-    // Deduplicate: if file exists in trash, append counter
-    if (fs.existsSync(trashPath)) {
-      const ext = path.extname(fileName);
-      const base = path.basename(fileName, ext);
-      let counter = 1;
-      while (fs.existsSync(trashPath)) {
-        trashPath = path.join(trashDir, `${base} ${counter}${ext}`);
-        counter++;
-      }
-    }
-
-    fs.renameSync(notePath, trashPath);
-  } else {
-    fs.unlinkSync(notePath);
+  const { name, ext } = path.parse(notePath);
+  let trashPath = path.join(trashDir, `${name}${ext}`);
+  for (let counter = 1; fs.existsSync(trashPath); counter++) {
+    trashPath = path.join(trashDir, `${name} ${counter}${ext}`);
   }
+  fs.renameSync(notePath, trashPath);
+  return trashPath;
 }
 
 /**
@@ -109,29 +117,8 @@ export function openInEditorSync(filePath: string): number {
  * Returns true if the tag was added, false if it already existed.
  */
 export function addTagToFrontmatter(filePath: string, tag: string): boolean {
-  const raw = fs.readFileSync(filePath, "utf-8");
-  const parsed = matter(raw);
-
-  // Normalize tag — strip leading #
-  const normalizedTag = tag.replace(/^#/, "");
-
-  // Get or create tags array
-  let tags: string[] = [];
-  if (Array.isArray(parsed.data.tags)) {
-    tags = parsed.data.tags.map((t: unknown) => String(t));
-  } else if (typeof parsed.data.tags === "string") {
-    tags = parsed.data.tags.split(",").map((t: string) => t.trim()).filter(Boolean);
-  }
-
-  // Check if tag already exists
-  if (tags.includes(normalizedTag)) {
-    return false;
-  }
-
-  tags.push(normalizedTag);
-  parsed.data.tags = tags;
-
-  const output = matter.stringify(parsed.content, parsed.data);
+  const output = insertTag(fs.readFileSync(filePath, "utf-8"), tag.replace(/^#/, ""));
+  if (output === null) return false;
   fs.writeFileSync(filePath, output, "utf-8");
   return true;
 }

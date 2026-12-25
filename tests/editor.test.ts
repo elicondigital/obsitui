@@ -10,7 +10,7 @@ import {
   deleteForward,
   moveCursor,
   getContent,
-  saveToFile,
+  saveEditorFile,
   // Vim mode transitions
   enterInsertMode,
   enterInsertAfter,
@@ -159,12 +159,12 @@ describe("moveCursor", () => {
   });
 });
 
-describe("getContent and saveToFile", () => {
+describe("getContent and saveEditorFile", () => {
   it("round-trips content", () => {
     const state = createEditorState("hello\nworld\nedited");
     expect(getContent(state)).toBe("hello\nworld\nedited");
     const filePath = path.join(tmpDir, "test.md");
-    saveToFile(state, filePath);
+    saveEditorFile(state, filePath, "", true);
     expect(fs.readFileSync(filePath, "utf-8")).toBe("hello\nworld\nedited");
   });
 });

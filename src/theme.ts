@@ -85,6 +85,7 @@ export const MODE_COLORS: Record<string, string> = {
   bookmarks: "#fb923c", // orange
   "template-pick": ACCENT_SECONDARY,
   "ai-chat": "#818cf8", // indigo-400
+  "ai-review": "#818cf8",
   "ai-summary": "#818cf8",
   "ai-suggestions": "#818cf8",
   kanban: "#34d399", // emerald-400

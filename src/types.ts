@@ -12,6 +12,7 @@ export type Mode =
   | "bookmarks"     // bookmarks panel
   | "template-pick" // template picker for new notes
   | "ai-chat"       // AI chat panel (RAG)
+  | "ai-review"     // review of changes the AI proposed
   | "ai-summary"    // AI note summary
   | "ai-suggestions" // AI tag/link suggestions
   | "kanban"         // kanban board view

@@ -9,6 +9,7 @@ import {
   isBookmarked,
   reorderBookmark,
   togglePin,
+  renameInConfig,
 } from "../src/lib/bookmarks.js";
 
 let tmpDir: string;
@@ -158,5 +159,18 @@ describe("togglePin", () => {
     );
     const config = readConfig(tmpDir);
     expect(config.pinnedNotes).toEqual(["a.md", "b.md"]);
+  });
+});
+
+describe("renameInConfig", () => {
+  it("moves bookmarks and pins to the new path, keeping order", () => {
+    writeConfig(tmpDir, { bookmarks: ["a.md", "old.md", "b.md"], pinnedNotes: ["old.md"] });
+    renameInConfig(tmpDir, "old.md", "new.md");
+    expect(readConfig(tmpDir)).toEqual({ bookmarks: ["a.md", "new.md", "b.md"], pinnedNotes: ["new.md"] });
+  });
+
+  it("does not create a config file when nothing changes", () => {
+    renameInConfig(tmpDir, "old.md", "new.md");
+    expect(fs.existsSync(path.join(tmpDir, ".obsitui.json"))).toBe(false);
   });
 });

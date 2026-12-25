@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { Box, Text } from "ink";
+import { printable, wrapCells } from "../lib/text.js";
 import {
   COLOR_INFO,
   COLOR_SUCCESS,
@@ -16,7 +17,15 @@ export interface ToastMessage {
 
 interface ToastProps {
   messages: ToastMessage[];
+  width: number;
   onExpire: (id: number) => void;
+}
+
+const ICON_WIDTH = 4;
+
+/** A toast's text, wrapped so all of it can be read. */
+export function toastLines(text: string, width: number): string[] {
+  return wrapCells(printable(text), width - ICON_WIDTH);
 }
 
 const COLORS: Record<ToastMessage["type"], string> = {
@@ -26,13 +35,13 @@ const COLORS: Record<ToastMessage["type"], string> = {
   warning: COLOR_WARNING,
 };
 
-export function Toast({ messages, onExpire }: ToastProps) {
+export function Toast({ messages, width, onExpire }: ToastProps) {
   if (messages.length === 0) return null;
 
   return (
-    <Box flexDirection="column" gap={0}>
+    <Box flexDirection="column" width={width}>
       {messages.map((msg) => (
-        <ToastItem key={msg.id} message={msg} onExpire={onExpire} />
+        <ToastItem key={msg.id} message={msg} width={width} onExpire={onExpire} />
       ))}
     </Box>
   );
@@ -40,27 +49,31 @@ export function Toast({ messages, onExpire }: ToastProps) {
 
 function ToastItem({
   message,
+  width,
   onExpire,
 }: {
   message: ToastMessage;
+  width: number;
   onExpire: (id: number) => void;
 }) {
+  // Problems stay up longer than confirmations
+  const duration = message.type === "error" || message.type === "warning" ? 7000 : 3000;
   useEffect(() => {
-    const timer = setTimeout(() => onExpire(message.id), 3000);
+    const timer = setTimeout(() => onExpire(message.id), duration);
     return () => clearTimeout(timer);
-  }, [message.id, onExpire]);
+  }, [message.id, duration, onExpire]);
 
   const icon = TOAST_ICONS[message.type] ?? "\u2139";
   const color = COLORS[message.type];
 
   return (
-    <Box>
-      <Text backgroundColor={color} color="#1f2937" bold>
-        {` ${icon} `}
-      </Text>
-      <Text color={color} bold>
-        {` ${message.text} `}
-      </Text>
+    <Box flexDirection="column">
+      {toastLines(message.text, width).map((line, i) => (
+        <Text key={i} color={color} bold wrap="truncate">
+          <Text backgroundColor={color} color="#1f2937">{i === 0 ? ` ${icon} ` : "   "}</Text>
+          {" "}{line.padEnd(width - ICON_WIDTH)}
+        </Text>
+      ))}
     </Box>
   );
 }

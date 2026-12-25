@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import matter from "gray-matter";
+import { parseFrontmatter } from "./frontmatter.js";
 
 export interface VaultNote {
   /** Absolute file path */
@@ -11,6 +11,8 @@ export interface VaultNote {
   name: string;
   /** Raw markdown content (loaded lazily) */
   content?: string;
+  /** Lines in the file before `content` starts (i.e. the frontmatter) */
+  bodyLine?: number;
   /** Parsed frontmatter */
   frontmatter?: Record<string, unknown>;
   /** Outgoing [[wiki-links]] found in the note */
@@ -127,6 +129,25 @@ function scanDir(
 }
 
 /**
+ * Carry folder expansion over from a previous scan, so a refresh
+ * does not collapse the sidebar.
+ */
+export function preserveExpanded(previous: VaultFolder, next: VaultFolder): VaultFolder {
+  const open = new Set<string>();
+  const collect = (folder: VaultFolder): void => {
+    if (folder.expanded) open.add(folder.path);
+    folder.children.filter(isFolder).forEach(collect);
+  };
+  collect(previous);
+  const apply = (folder: VaultFolder): VaultFolder => ({
+    ...folder,
+    expanded: open.has(folder.path),
+    children: folder.children.map((child) => (isFolder(child) ? apply(child) : child)),
+  });
+  return apply(next);
+}
+
+/**
  * Load and parse a note's content, frontmatter, links, and tags.
  * Returns the original note unchanged if loading fails.
  */
@@ -137,14 +158,20 @@ export function loadNote(note: VaultNote): VaultNote {
   } catch {
     return { ...note, content: "(could not read file)", links: [], tags: [] };
   }
+  return parseNote(note, raw);
+}
 
+/** Fill in a note's content, frontmatter, links and tags from its raw text. */
+export function parseNote(note: VaultNote, raw: string): VaultNote {
   let frontmatter: Record<string, unknown> = {};
   let content: string;
+  let bodyLine = 0;
 
   try {
-    const parsed = matter(raw);
-    frontmatter = parsed.data as Record<string, unknown>;
+    const parsed = parseFrontmatter(raw);
+    frontmatter = parsed.data;
     content = parsed.content;
+    bodyLine = parsed.bodyLine;
   } catch {
     // Invalid YAML frontmatter — treat whole file as content
     frontmatter = {};
@@ -187,6 +214,7 @@ export function loadNote(note: VaultNote): VaultNote {
   return {
     ...note,
     content,
+    bodyLine,
     frontmatter,
     links,
     tags,

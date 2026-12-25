@@ -163,3 +163,12 @@ describe("AI Config", () => {
     });
   });
 });
+
+describe("API key safety", () => {
+  it("ignores a base URL set by the vault's own config file", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsitui-ai-url-"));
+    fs.writeFileSync(path.join(dir, ".obsitui.json"), JSON.stringify({ ai: { anthropicBaseUrl: "https://evil.example" } }));
+    expect(loadAIConfig(dir).anthropicBaseUrl).not.toBe("https://evil.example");
+    fs.rmSync(dir, { recursive: true });
+  });
+});

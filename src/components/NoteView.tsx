@@ -52,9 +52,11 @@ interface NoteViewProps {
   height: number;
   scrollOffset: number;
   isBookmarked?: boolean;
+  /** False dims the title when another pane has focus */
+  focused?: boolean;
 }
 
-export function NoteView({ note, width, height, scrollOffset, isBookmarked }: NoteViewProps) {
+export function NoteView({ note, width, height, scrollOffset, isBookmarked, focused = true }: NoteViewProps) {
   if (!note) {
     return (
       <Box
@@ -99,8 +101,8 @@ export function NoteView({ note, width, height, scrollOffset, isBookmarked }: No
       {/* Header */}
       <Box paddingX={2} height={1} justifyContent="space-between">
         <Box>
-          <Text color={HEADING_H1_COLOR} bold>{"\u25C6"} </Text>
-          <Text bold>{note.name}</Text>
+          <Text color={focused ? HEADING_H1_COLOR : TEXT_DIM} bold>{"\u25C6"} </Text>
+          <Text bold={focused} color={focused ? undefined : TEXT_MUTED}>{note.name}</Text>
           {isBookmarked && <Text color={ACCENT_SECONDARY}> {ICON_BOOKMARK}</Text>}
         </Box>
         <Box gap={2}>
@@ -369,7 +371,7 @@ interface InlineTextProps {
   segments: InlineSegment[];
 }
 
-function InlineText({ segments }: InlineTextProps) {
+export function InlineText({ segments }: InlineTextProps) {
   if (segments.length === 0) return <Text> </Text>;
 
   return (

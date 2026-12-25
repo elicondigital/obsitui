@@ -6,6 +6,7 @@
  */
 
 import * as fs from "node:fs";
+import { parseFrontmatter } from "./frontmatter.js";
 
 // ─── Types ───
 
@@ -862,6 +863,39 @@ export function getContent(state: EditorState): string {
   return state.lines.join("\n");
 }
 
-export function saveToFile(state: EditorState, filePath: string): void {
-  fs.writeFileSync(filePath, getContent(state), "utf-8");
+/**
+ * Open a file for editing. The editor works on the raw file, frontmatter
+ * included; `baseline` is what was on disk, for detecting outside changes.
+ */
+export function openEditorFile(filePath: string): { state: EditorState; baseline: string } {
+  const baseline = fs.readFileSync(filePath, "utf-8");
+  const state = createEditorState(baseline);
+  let line = 0;
+  try {
+    line = parseFrontmatter(baseline).bodyLine;
+  } catch {
+    // Invalid frontmatter: start at the top so it can be fixed
+  }
+  return {
+    state: { ...state, cursor: { line: Math.min(line, state.lines.length - 1), col: 0 } },
+    baseline,
+  };
+}
+
+export type SaveResult = { status: "saved"; baseline: string } | { status: "conflict" };
+
+/** Save, unless the file no longer matches `baseline` (and `force` is off). */
+export function saveEditorFile(
+  state: EditorState,
+  filePath: string,
+  baseline: string,
+  force = false,
+): SaveResult {
+  if (!force) {
+    const onDisk = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf-8") : null;
+    if (onDisk !== baseline) return { status: "conflict" };
+  }
+  const content = getContent(state);
+  fs.writeFileSync(filePath, content, "utf-8");
+  return { status: "saved", baseline: content };
 }

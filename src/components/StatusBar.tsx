@@ -10,6 +10,8 @@ interface StatusBarProps {
   canGoForward?: boolean;
   pomodoroText?: string;
   pomodoroColor?: string;
+  /** Replaces the mode's usual key hints */
+  hint?: string;
 }
 
 const MODE_LABELS: Record<Mode, string> = {
@@ -26,6 +28,7 @@ const MODE_LABELS: Record<Mode, string> = {
   bookmarks: "BOOKMARKS",
   "template-pick": "TEMPLATE",
   "ai-chat": "AI CHAT",
+  "ai-review": "REVIEW",
   "ai-summary": "SUMMARY",
   "ai-suggestions": "AI SUGGEST",
   kanban: "KANBAN",
@@ -48,6 +51,7 @@ const MODE_ICONS: Record<Mode, string> = {
   bookmarks: "\u2605",   // ★
   "template-pick": "\u25A3", // ▣
   "ai-chat": "\u2726",   // ✦
+  "ai-review": "\u2726",
   "ai-summary": "\u2726",
   "ai-suggestions": "\u2726",
   kanban: "\u25A6",         // ▦
@@ -70,6 +74,7 @@ const MODE_HINTS: Record<Mode, string> = {
   bookmarks:    "j/k  Enter  B:remove  J/K:reorder  Esc",
   "template-pick": "j/k  Enter  Esc:blank",
   "ai-chat":    "type  Enter:send  Esc",
+  "ai-review": "j/k  Space:tick  a:apply  x:discard  Esc",
   "ai-summary": "Esc:close",
   "ai-suggestions": "j/k  a:accept  Esc",
   kanban: "h/l:column  j/k:task  Enter:toggle  o:open  Esc",
@@ -78,7 +83,7 @@ const MODE_HINTS: Record<Mode, string> = {
   outline: "j/k  Enter:jump  g/G:top/bottom  O/Esc:close",
 };
 
-export function StatusBar({ mode, notePath, canGoBack, canGoForward, pomodoroText, pomodoroColor }: StatusBarProps) {
+export function StatusBar({ mode, notePath, canGoBack, canGoForward, pomodoroText, pomodoroColor, hint }: StatusBarProps) {
   const modeColor = MODE_COLORS[mode] ?? ACCENT;
   const icon = MODE_ICONS[mode] ?? "";
 
@@ -122,7 +127,7 @@ export function StatusBar({ mode, notePath, canGoBack, canGoForward, pomodoroTex
 
       {/* Hints */}
       <Text color={TEXT_DIM}>
-        {MODE_HINTS[mode]}
+        {hint ?? MODE_HINTS[mode]}
       </Text>
     </Box>
   );
