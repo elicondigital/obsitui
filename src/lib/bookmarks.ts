@@ -33,10 +33,20 @@ export function readConfig(vaultPath: string): ObsituiConfig {
 
 /**
  * Write the obsitui config to .obsitui.json in the vault root.
+ * Keeps any other settings in the file (such as `ai`), and throws rather than
+ * replace a file it cannot parse.
  */
 export function writeConfig(vaultPath: string, config: ObsituiConfig): void {
   const p = configPath(vaultPath);
-  fs.writeFileSync(p, JSON.stringify(config, null, 2) + "\n", "utf-8");
+  let existing: Record<string, unknown> = {};
+  if (fs.existsSync(p)) {
+    try {
+      existing = JSON.parse(fs.readFileSync(p, "utf-8")) as Record<string, unknown>;
+    } catch {
+      throw new Error(`${CONFIG_FILE} is not valid JSON; fix it before changing settings`);
+    }
+  }
+  fs.writeFileSync(p, JSON.stringify({ ...existing, ...config }, null, 2) + "\n", "utf-8");
 }
 
 /**
@@ -108,4 +118,15 @@ export function reorderBookmark(
   config.bookmarks[idx] = tmp;
 
   writeConfig(vaultPath, config);
+}
+
+/** Point bookmarks and pins at a note's new path after it moves. */
+export function renameInConfig(vaultPath: string, from: string, to: string): void {
+  const config = readConfig(vaultPath);
+  if (!config.bookmarks.includes(from) && !config.pinnedNotes.includes(from)) return;
+  const swap = (paths: string[]): string[] => paths.map((p) => (p === from ? to : p));
+  writeConfig(vaultPath, {
+    bookmarks: swap(config.bookmarks),
+    pinnedNotes: swap(config.pinnedNotes),
+  });
 }

@@ -14,22 +14,23 @@ import {
   loadNote,
   scanVault,
   resolveLink,
+  preserveExpanded,
 } from "./lib/vault.js";
 import { fuzzySearch, type FuzzyResult } from "./lib/fuzzy.js";
 import { VaultIndex, type ContentSearchResult } from "./lib/cache.js";
 import { getOrCreateDailyNote, getAdjacentDailyNote } from "./lib/daily.js";
-import { createNote, renameNote, deleteNote, addTagToFrontmatter, appendLinkToNote } from "./lib/fileops.js";
+import { createNote, renameNoteWithLinks, deleteNote, addTagToFrontmatter, appendLinkToNote } from "./lib/fileops.js";
 import { captureToInbox } from "./lib/capture.js";
 import { usePomodoro } from "./hooks/usePomodoro.js";
 import { buildKanbanBoard, toggleTaskStatus, type KanbanBoard, type KanbanTask } from "./lib/kanban.js";
 import {
-  createEditorState,
   insertChar,
   insertNewline,
   deleteBack,
   deleteForward,
   moveCursor,
-  saveToFile,
+  openEditorFile,
+  saveEditorFile,
   enterInsertMode,
   enterInsertAfter,
   enterInsertAtLineEnd,
@@ -67,7 +68,7 @@ import {
 import { KanbanView, getColumnTasks } from "./components/KanbanView.js";
 import { EditorView } from "./components/EditorView.js";
 import { formatTime, phaseLabel } from "./lib/pomodoro.js";
-import { readConfig, toggleBookmark, reorderBookmark, togglePin } from "./lib/bookmarks.js";
+import { readConfig, toggleBookmark, reorderBookmark, togglePin, renameInConfig } from "./lib/bookmarks.js";
 import {
   listTemplates,
   readTemplate,
@@ -211,7 +212,13 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
   }, [vault]);
 
   // Rebuild index when vault changes
+  // (folder toggles also replace `vault`, but reuse the same note objects)
+  const indexedNotesRef = useRef<VaultNote[]>([]);
   useEffect(() => {
+    const notes = flattenNotes(vault);
+    const indexed = indexedNotesRef.current;
+    if (notes.length > 0 && notes.length === indexed.length && notes.every((n, i) => n === indexed[i])) return;
+    indexedNotesRef.current = notes;
     vaultIndexRef.current = new VaultIndex(vault);
   }, [vault]);
 
@@ -273,6 +280,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
   const [editorState, setEditorState] = useState<EditorState | null>(null);
   const [editorFindCharDir, setEditorFindCharDir] = useState<"f" | "F" | null>(null);
   const editorInsertAccum = useRef<string>("");
+  const editorBaselineRef = useRef(""); // file text when opened/last saved, to detect outside changes
   const [editorCommandLine, setEditorCommandLine] = useState<string | null>(null); // null = not in command mode
 
   // ─── Bookmark state ───
@@ -353,6 +361,11 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
   const visibleEntries = useMemo(() => flattenVisible(vault), [vault]);
   const allNotes = useMemo(() => flattenNotes(vault), [vault]);
 
+  // Keep the selection in range when the tree shrinks
+  useEffect(() => {
+    setSelectedIndex((prev) => Math.min(prev, Math.max(0, visibleEntries.length - 1)));
+  }, [visibleEntries]);
+
   // ─── Pinned notes resolved from paths ───
   const pinnedNotes = useMemo(() => {
     if (pinnedPaths.size === 0) return [];
@@ -415,10 +428,13 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
   // ─── Helpers ───
   const refreshVault = useCallback(() => {
     const newVault = scanVault(vaultPath);
-    setVault(newVault);
-    // Clamp selectedIndex to new vault size
-    const newVisible = flattenVisible(newVault);
-    setSelectedIndex((prev) => Math.min(prev, Math.max(0, newVisible.length - 1)));
+    setVault((prev) => preserveExpanded(prev, newVault));
+    // Pick up outside edits to the open note, keeping identity if unchanged
+    setActiveNote((prev) => {
+      if (!prev || !fs.existsSync(prev.path)) return prev;
+      const reloaded = loadNote(prev);
+      return JSON.stringify(reloaded) === JSON.stringify(prev) ? prev : reloaded;
+    });
   }, [vaultPath]);
 
   // ─── File watcher: auto-refresh vault on disk changes ───
@@ -578,7 +594,13 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       addToast("Open a note first", "info");
       return;
     }
-    const isNowBookmarked = toggleBookmark(absVaultPath, activeNote.relativePath);
+    let isNowBookmarked: boolean;
+    try {
+      isNowBookmarked = toggleBookmark(absVaultPath, activeNote.relativePath);
+    } catch (err) {
+      addToast((err as Error).message, "error");
+      return;
+    }
     // Update the bookmarked paths set
     setBookmarkedPaths((prev) => {
       const next = new Set(prev);
@@ -602,7 +624,13 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       addToast("Open a note first", "info");
       return;
     }
-    const isNowPinned = togglePin(absVaultPath, activeNote.relativePath);
+    let isNowPinned: boolean;
+    try {
+      isNowPinned = togglePin(absVaultPath, activeNote.relativePath);
+    } catch (err) {
+      addToast((err as Error).message, "error");
+      return;
+    }
     setPinnedPaths((prev) => {
       const next = new Set(prev);
       if (isNowPinned) {
@@ -907,7 +935,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
           break;
         case "delete":
           if (activeNote) {
-            setConfirmMessage(`Delete "${activeNote.name}"? (y/n)`);
+            setConfirmMessage(`Move "${activeNote.name}" to .trash? (y/n)`);
             setMode("confirm");
           } else {
             addToast("Open a note first", "info");
@@ -1104,7 +1132,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         if (activeNote) {
           try {
             deleteNote(absVaultPath, activeNote.path);
-            addToast(`Deleted "${activeNote.name}"`, "success");
+            addToast(`Moved "${activeNote.name}" to .trash`, "success");
             setActiveNote(null);
             refreshVault();
           } catch (err) {
@@ -1184,15 +1212,22 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
             });
             addToast(`Created "${inputValue.trim()}"`, "success");
           } else if (inputAction === "rename" && activeNote) {
-            const newPath = renameNote(activeNote.path, inputValue.trim());
-            refreshVault();
+            const { newPath, updated } = renameNoteWithLinks(allNotes, activeNote, inputValue.trim());
             const relPath = path.relative(absVaultPath, newPath);
+            renameInConfig(absVaultPath, activeNote.relativePath, relPath);
+            const config = readConfig(absVaultPath);
+            setBookmarkedPaths(new Set(config.bookmarks));
+            setPinnedPaths(new Set(config.pinnedNotes));
+            refreshVault();
             openNote({
               path: newPath,
               relativePath: relPath,
               name: inputValue.trim(),
             });
-            addToast(`Renamed to "${inputValue.trim()}"`, "success");
+            addToast(
+              `Renamed to "${inputValue.trim()}"${updated.length ? ` and updated links in ${updated.length} note${updated.length === 1 ? "" : "s"}` : ""}`,
+              "success",
+            );
           }
         } catch (err) {
           addToast(`Error: ${(err as Error).message}`, "error");
@@ -1712,8 +1747,12 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         const tasks = getColumnTasks(kanbanBoard, kanbanColumn);
         const task = tasks[kanbanRow];
         if (task) {
-          const newStatus = toggleTaskStatus(task);
-          addToast(`Task ${newStatus === "done" ? "completed" : newStatus === "in-progress" ? "in progress" : "reopened"}`, "success");
+          try {
+            const newStatus = toggleTaskStatus(task);
+            addToast(`Task ${newStatus === "done" ? "completed" : newStatus === "in-progress" ? "in progress" : "reopened"}`, "success");
+          } catch (err) {
+            addToast((err as Error).message, "warning");
+          }
           // Rebuild board
           setKanbanBoard(buildKanbanBoard(allNotes.map((n) => loadNote(n))));
           setKanbanRow(0);
@@ -1725,7 +1764,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         const tasks = getColumnTasks(kanbanBoard, kanbanColumn);
         const task = tasks[kanbanRow];
         if (task) {
-          const note = allNotes.find((n) => n.name === task.noteName);
+          const note = allNotes.find((n) => n.path === task.notePath);
           if (note) openNote(note);
         }
         return;
@@ -1946,6 +1985,24 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       const es = editorState;
       const effectiveCount = Math.max(1, es.count);
 
+      // Save the buffer. On an outside change, stay in the editor and say so.
+      const save = (force = false): boolean => {
+        try {
+          const result = saveEditorFile(es, activeNote.path, editorBaselineRef.current, force);
+          if (result.status === "conflict") {
+            setEditorState({ ...es, statusMsg: "File changed on disk! :w! overwrites it, :e! reloads it" });
+            return false;
+          }
+          editorBaselineRef.current = result.baseline;
+          setActiveNote(loadNote(activeNote));
+          setEditorState({ ...es, dirty: false, statusMsg: "Saved" });
+          return true;
+        } catch (err) {
+          setEditorState({ ...es, statusMsg: `Save failed: ${(err as Error).message}` });
+          return false;
+        }
+      };
+
       // ── f/F pending: next char is the target ──
       if (editorFindCharDir) {
         if (input && !key.ctrl && !key.meta) {
@@ -1971,10 +2028,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
 
       // ── Ctrl+S: save (all modes) ──
       if (key.ctrl && input === "s") {
-        if (es.dirty) {
-          saveToFile(es, activeNote.path);
-          setEditorState({ ...es, dirty: false, statusMsg: "Saved" });
-        }
+        if (es.dirty) save();
         return;
       }
 
@@ -1997,8 +2051,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
           setEditorCommandLine(null);
           // Parse and execute command
           if (cmd === "w") {
-            saveToFile(es, activeNote.path);
-            setEditorState({ ...es, dirty: false, statusMsg: "Saved" });
+            save();
           } else if (cmd === "q") {
             if (es.dirty) {
               setEditorState({ ...es, statusMsg: "No write since last change (use :q! to force)" });
@@ -2010,17 +2063,20 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
             setEditorState(null);
             setMode("view");
           } else if (cmd === "wq" || cmd === "x") {
-            if (es.dirty) {
-              saveToFile(es, activeNote.path);
-              const reloaded = loadNote(activeNote);
-              setActiveNote(reloaded);
-            }
+            if (es.dirty && !save()) return;
             setEditorState(null);
             setMode("view");
             addToast("Saved", "success");
           } else if (cmd === "w!") {
-            saveToFile(es, activeNote.path);
-            setEditorState({ ...es, dirty: false, statusMsg: "Saved" });
+            save(true);
+          } else if (cmd === "e!") {
+            try {
+              const { state, baseline } = openEditorFile(activeNote.path);
+              editorBaselineRef.current = baseline;
+              setEditorState({ ...state, statusMsg: "Reloaded from disk" });
+            } catch (err) {
+              setEditorState({ ...es, statusMsg: `Reload failed: ${(err as Error).message}` });
+            }
           } else if (/^\d+$/.test(cmd)) {
             // :<number> = go to line
             const targetLine = Math.min(parseInt(cmd, 10) - 1, es.lines.length - 1);
@@ -2125,9 +2181,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
           return;
         }
         if (es.dirty) {
-          saveToFile(es, activeNote.path);
-          const reloaded = loadNote(activeNote);
-          setActiveNote(reloaded);
+          if (!save()) return;
           addToast("Saved", "success");
         }
         setEditorState(null);
@@ -2585,8 +2639,14 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       }
       // Inline edit mode (vi-like)
       if (input === "i" && activeNote?.content != null) {
-        setEditorState(createEditorState(activeNote.content));
-        setMode("edit");
+        try {
+          const { state, baseline } = openEditorFile(activeNote.path);
+          editorBaselineRef.current = baseline;
+          setEditorState(state);
+          setMode("edit");
+        } catch (err) {
+          addToast(`Cannot edit: ${(err as Error).message}`, "error");
+        }
         return;
       }
       // AI in view mode

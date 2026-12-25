@@ -60,7 +60,7 @@ export function buildKanbanBoard(notes: VaultNote[]): KanbanBoard {
 
     const lines = loaded.content.split("\n");
     for (let i = 0; i < lines.length; i++) {
-      const task = parseTaskLine(lines[i]!, i + 1, note.name, note.path);
+      const task = parseTaskLine(lines[i]!, (loaded.bodyLine ?? 0) + i + 1, note.name, note.path);
       if (!task) continue;
 
       switch (task.status) {
@@ -82,7 +82,7 @@ export function buildKanbanBoard(notes: VaultNote[]): KanbanBoard {
 
 /**
  * Toggle a task's status in-place in the source file.
- * Returns the new status.
+ * Returns the new status. Throws if the task is no longer on that line.
  *
  * Cycle: todo → in-progress → done → todo
  */
@@ -91,9 +91,12 @@ export function toggleTaskStatus(task: KanbanTask): TaskStatus {
   const lines = content.split("\n");
   const lineIdx = task.lineNumber - 1;
 
-  if (lineIdx < 0 || lineIdx >= lines.length) return task.status;
+  const line = lines[lineIdx] ?? "";
+  const current = parseTaskLine(line, task.lineNumber, task.noteName, task.notePath);
+  if (current?.text !== task.text || current.status !== task.status) {
+    throw new Error(`"${task.noteName}" changed on disk; board refreshed, try again`);
+  }
 
-  const line = lines[lineIdx]!;
   let newLine: string;
   let newStatus: TaskStatus;
 
