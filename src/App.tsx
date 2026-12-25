@@ -82,7 +82,8 @@ import type { TagEntry } from "./components/TagBrowser.js";
 import type { Command } from "./components/CommandPalette.js";
 
 import { Sidebar } from "./components/Sidebar.js";
-import { NoteView } from "./components/NoteView.js";
+import { NoteView, computeDisplayLineCount } from "./components/NoteView.js";
+import { layoutPanes, movePane, type NoteSplit, type PaneKey } from "./lib/panes.js";
 import { NotePreview } from "./components/NotePreview.js";
 import { SearchBar } from "./components/SearchBar.js";
 import { StatusBar } from "./components/StatusBar.js";
@@ -94,12 +95,12 @@ import { GraphView } from "./components/GraphView.js";
 import { LinkSelector } from "./components/LinkSelector.js";
 import { CommandPalette } from "./components/CommandPalette.js";
 import { InputPrompt } from "./components/InputPrompt.js";
-import { Toast, type ToastMessage } from "./components/Toast.js";
+import { Toast, toastLines, type ToastMessage } from "./components/Toast.js";
 import { BookmarksPanel } from "./components/BookmarksPanel.js";
 import { TemplatePicker } from "./components/TemplatePicker.js";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { useFileWatcher } from "./hooks/useFileWatcher.js";
-import { ACCENT, TEXT_MUTED, TEXT_DIM, VERTICAL_BAR, VERTICAL_BAR_THIN, COLOR_ERROR, COLOR_WARNING } from "./theme.js";
+import { ACCENT, TEXT_MUTED, TEXT_DIM, VERTICAL_BAR, VERTICAL_BAR_THIN, COLOR_ERROR, COLOR_WARNING, SEPARATOR_THIN, repeat } from "./theme.js";
 import { loadAIConfig, isAIConfigured, isEmbeddingsConfigured } from "./lib/ai/config.js";
 import {
   buildEmbeddingIndex,
@@ -111,9 +112,12 @@ import {
 import { ragChatStream } from "./lib/ai/rag.js";
 import { summarizeNoteStream, getCachedSummary } from "./lib/ai/summarize.js";
 import { suggestTags, suggestLinks, generateDailyContent, generateNote, type LinkSuggestion } from "./lib/ai/suggest.js";
-import { saveConversation, loadChatHistory, loadConversation, deleteConversation, type ChatConversation } from "./lib/ai/chat-history.js";
+import { saveConversation, loadChatHistory, loadConversation, deleteConversation, type ChatConversation, type ChatEntry } from "./lib/ai/chat-history.js";
 import type { AIProviderConfig, ChatMessage } from "./lib/ai/provider.js";
+import { createAgentSession, runAgentTurn, type AgentSession } from "./lib/ai/agent.js";
+import { applyChanges, undoLastBatch, type Change } from "./lib/ai/changeset.js";
 import { AIChatPanel } from "./components/AIChatPanel.js";
+import { ChangesPanel, reviewDiffWidth, reviewPageSize, reviewRows } from "./components/ChangesPanel.js";
 import { AISummaryPanel } from "./components/AISummaryPanel.js";
 import { AISuggestionsBar } from "./components/AISuggestionsBar.js";
 import { HelpPanel } from "./components/HelpPanel.js";
@@ -127,6 +131,17 @@ export interface AppState {
   selectedIndex?: number;
   mode?: Mode;
   history?: SerializedHistory;
+  agent?: AgentSession;
+  chatMessages?: ChatEntry[];
+  conversationId?: string | null;
+  chatOpen?: boolean;
+  split?: SplitState | null;
+}
+
+/** The second note pane; the focused one is always `activeNote`. */
+interface SplitState extends NoteSplit {
+  note: VaultNote;
+  scroll: number;
 }
 
 export interface AppProps {
@@ -157,14 +172,20 @@ const COMMANDS: Command[] = [
   { id: "refresh",      label: "Refresh Vault",        shortcut: "Ctrl+R",  description: "Rescan the vault" },
   { id: "history-back", label: "Go Back",              shortcut: "Ctrl+O",  description: "Go to previous note in history" },
   { id: "history-fwd",  label: "Go Forward",           shortcut: "Ctrl+I",  description: "Go to next note in history" },
-  { id: "ai-chat",       label: "AI Chat",              shortcut: "Ctrl+Y",  description: "Chat with your vault using AI" },
+  { id: "ai-chat",       label: "AI Chat",              shortcut: "Ctrl+Y",  description: "Ask your vault, or have it propose changes" },
+  { id: "ai-review",     label: "Review AI Changes",    shortcut: "",        description: "Review changes the AI proposed" },
+  { id: "ai-undo",       label: "Undo AI Changes",      shortcut: "",        description: "Undo the last batch of applied AI changes" },
   { id: "ai-summary",    label: "AI Summary",           shortcut: "s",       description: "Summarize current note with AI" },
   { id: "ai-suggestions",label: "AI Suggestions",       shortcut: "S",       description: "Get AI tag & link suggestions" },
   { id: "ai-generate",   label: "AI Generate Note",     shortcut: "",        description: "Generate a note from a prompt" },
   { id: "ai-build-index",label: "Build AI Index",       shortcut: "Ctrl+E",  description: "Build or rebuild embedding index" },
   { id: "ai-similar",    label: "Similar Notes",        shortcut: "Ctrl+N",  description: "Find notes similar to current" },
   { id: "capture",       label: "Quick Capture",        shortcut: "Ctrl+X",  description: "Capture a quick thought to Inbox" },
-  { id: "delete-chat",   label: "Delete Chat",          shortcut: "Ctrl+W",  description: "Delete the current AI chat conversation" },
+  { id: "delete-chat",   label: "Delete Chat",          shortcut: "Ctrl+T",  description: "Delete the current AI chat conversation" },
+  { id: "split-v",       label: "Split Side by Side",   shortcut: "Ctrl+W v", description: "Show two notes side by side" },
+  { id: "split-s",       label: "Split Stacked",        shortcut: "Ctrl+W s", description: "Show two notes one above the other" },
+  { id: "split-close",   label: "Close Pane",           shortcut: "Ctrl+W c", description: "Close the focused pane" },
+  { id: "toggle-sidebar", label: "Toggle Sidebar",      shortcut: "Ctrl+W b", description: "Hide the sidebar while reading or chatting" },
   { id: "pomodoro-start",label: "Start Pomodoro",       shortcut: "",        description: "Start a 25-minute focus session" },
   { id: "pomodoro-stop", label: "Stop Pomodoro",        shortcut: "",        description: "Stop the current Pomodoro timer" },
   { id: "pomodoro-skip", label: "Skip Pomodoro Phase",  shortcut: "",        description: "Skip to the next phase (work/break)" },
@@ -177,7 +198,7 @@ const COMMANDS: Command[] = [
 // ─── Main App ───
 
 export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppProps) {
-  const { exit } = useApp();
+  const { exit: exitApp } = useApp();
   const { columns, rows } = useTerminalSize();
   const absVaultPath = path.resolve(vaultPath);
 
@@ -315,12 +336,20 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
 
   // ─── AI state ───
   const [aiConfig, setAiConfig] = useState<AIProviderConfig | null>(null);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatEntry[]>(initialState?.chatMessages ?? []);
+  const [chatStatus, setChatStatus] = useState("");
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const agentRef = useRef<AgentSession>(initialState?.agent ?? createAgentSession());
+  const [pendingChanges, setPendingChanges] = useState<Change[]>(agentRef.current.changes);
+  const [reviewExcluded, setReviewExcluded] = useState<ReadonlySet<string>>(new Set());
+  const [reviewIndex, setReviewIndex] = useState(0);
+  const [reviewScroll, setReviewScroll] = useState(0);
+  const quitWarnedRef = useRef(false);
   const [chatInput, setChatInput] = useState("");
   const [chatStreaming, setChatStreaming] = useState(false);
   const [chatStreamingText, setChatStreamingText] = useState("");
   const [chatSources, setChatSources] = useState<VaultNote[]>([]);
-  const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
+  const [currentConversationId, setCurrentConversationId] = useState<string | null>(initialState?.conversationId ?? null);
   const [chatHistoryList, setChatHistoryList] = useState<ChatConversation[]>([]);
   const [chatScrollOffset, setChatScrollOffset] = useState<number | null>(null); // null = auto-scroll to bottom
   const [summaryText, setSummaryText] = useState("");
@@ -349,14 +378,41 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
     setEmbeddingIndexBuilt(hasEmbeddingIndex(absVaultPath));
   }, [absVaultPath]);
 
+  // ─── Panes ───
+  const [split, setSplit] = useState<SplitState | null>(initialState?.split ?? null);
+  const [chatOpen, setChatOpen] = useState(initialState?.chatOpen ?? false);
+  const [windowPending, setWindowPending] = useState(false); // Ctrl+W pressed, waiting for the next key
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
   // ─── Layout ───
-  const sidebarWidth = Math.max(25, Math.floor(columns * 0.25));
-  const contentWidth = columns - sidebarWidth - 1; // -1 for vertical separator
+  const showSidebar = !sidebarHidden || mode === "browse";
+  const sidebarWidth = showSidebar ? Math.max(25, Math.floor(columns * 0.25)) : 0;
+  const contentWidth = columns - sidebarWidth - (showSidebar ? 1 : 0); // -1 for vertical separator
   const searchBarHeight = mode === "search" || viewSearchActive ? 1 : 0;
   const statusBarHeight = 1;
   const mainHeight = rows - searchBarHeight - statusBarHeight;
   const previewHeight = showPreview ? Math.max(6, Math.floor(rows * 0.25)) : 0;
   const sidebarMainHeight = mainHeight - previewHeight;
+
+  // These need the whole content area, whatever panes are open
+  const fullWidthMode = ["help", "graph", "kanban", "ai-review"].includes(mode);
+  const chatFocused = mode === "ai-chat";
+  const panes = layoutPanes(contentWidth, mainHeight, {
+    split: activeNote ? split : null,
+    chatOpen: chatOpen || chatFocused,
+    focus: chatFocused ? "chat" : "note",
+  });
+  if (chatFocused && !activeNote) panes.chatWidth = contentWidth;
+
+  // Scroll the active note, stopping at its real end so the next key always responds
+  const scrollNote = (to: (offset: number) => number) => {
+    const { width, height } = panes.active;
+    const lines = activeNote?.content ? computeDisplayLineCount(activeNote.content, width - 4) : 0;
+    const max = Math.max(0, lines - (height - 3));
+    setNoteScrollOffset((o) => Math.max(0, Math.min(to(Math.min(o, max)), max)));
+  };
 
   const visibleEntries = useMemo(() => flattenVisible(vault), [vault]);
   const allNotes = useMemo(() => flattenNotes(vault), [vault]);
@@ -422,8 +478,23 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       selectedIndex,
       mode,
       history: historyRef.current.serialize(),
+      agent: agentRef.current,
+      chatMessages,
+      conversationId: currentConversationId,
+      chatOpen,
+      split,
     });
-  }, [activeNote, selectedIndex, mode, onStateChange]);
+  }, [activeNote, selectedIndex, mode, onStateChange, chatMessages, currentConversationId, chatOpen, split]);
+
+  // Quitting would lose proposed changes, so ask twice
+  const exit = useCallback(() => {
+    if (agentRef.current.changes.length > 0 && !quitWarnedRef.current) {
+      quitWarnedRef.current = true;
+      addToast("AI changes are waiting for review and will be lost. Press q again to quit", "warning");
+      return;
+    }
+    exitApp();
+  }, [exitApp, addToast]);
 
   // ─── Helpers ───
   const refreshVault = useCallback(() => {
@@ -435,6 +506,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       const reloaded = loadNote(prev);
       return JSON.stringify(reloaded) === JSON.stringify(prev) ? prev : reloaded;
     });
+    setSplit((prev) => prev && (fs.existsSync(prev.note.path) ? { ...prev, note: loadNote(prev.note) } : null));
   }, [vaultPath]);
 
   // ─── File watcher: auto-refresh vault on disk changes ───
@@ -660,25 +732,252 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
 
   const openAIChat = useCallback(() => {
     if (!requireAI()) return;
-    if (!embeddingIndexBuilt) {
+    if (chatOpen) {
+      setMode("ai-chat"); // already docked: just focus it, keeping any draft
+      return;
+    }
+    setChatOpen(true);
+    if (aiConfig?.chatProvider !== "anthropic" && !embeddingIndexBuilt) {
       addToast("No embedding index — using keyword search. Run Ctrl+E for better results.", "info");
     }
     setChatInput("");
-    setChatStreamingText("");
-    setChatStreaming(false);
     setChatSources([]);
     setChatScrollOffset(null);
     // Load chat history list
     setChatHistoryList(loadChatHistory(absVaultPath));
     setMode("ai-chat");
-  }, [requireAI, embeddingIndexBuilt, addToast, absVaultPath]);
+  }, [requireAI, chatOpen, aiConfig, embeddingIndexBuilt, addToast, absVaultPath]);
+
+  // Switch to another conversation, or a new one. Proposed changes stay pending.
+  const switchConversation = useCallback((id: string | null, messages: ChatMessage[]) => {
+    setChatMessages(messages);
+    setCurrentConversationId(id);
+    setChatSources([]);
+    setChatStreamingText("");
+    setChatScrollOffset(null);
+    agentRef.current = { ...createAgentSession(messages), changes: agentRef.current.changes };
+  }, []);
+
+  const sendAgentMessage = useCallback(async (config: AIProviderConfig, text: string) => {
+    const log: ChatEntry[] = [...chatMessages, { role: "user", content: text }];
+    const abort = new AbortController();
+    const session = agentRef.current;
+    let streamed = "";
+    const flush = () => {
+      if (streamed.trim()) log.push({ role: "assistant", content: streamed });
+      streamed = "";
+      setChatStreamingText("");
+      setChatMessages([...log]);
+    };
+
+    chatAbortRef.current = abort;
+    setChatStreaming(true);
+    flush();
+    try {
+      await runAgentTurn({
+        vaultPath: absVaultPath,
+        config,
+        session,
+        text,
+        openNote: activeNote?.relativePath,
+        semanticSearch:
+          embeddingIndexBuilt && isEmbeddingsConfigured(config)
+            ? async (query) => (await semanticSearch(absVaultPath, config, query, allNotes, 10)).map((r) => r.note)
+            : undefined,
+        signal: abort.signal,
+        onEvent: (event) => {
+          if (event.type === "text") {
+            streamed += event.text;
+            setChatStreamingText(streamed);
+          } else if (event.type === "status") {
+            setChatStatus(event.text);
+          } else {
+            flush();
+            log.push({ role: "activity", content: event.text, isError: event.isError });
+            setChatMessages([...log]);
+            setPendingChanges(session.changes);
+          }
+        },
+      });
+      flush();
+    } catch (err) {
+      flush();
+      const content = abort.signal.aborted ? "Stopped" : (err as Error).message;
+      log.push({ role: "activity", content, isError: !abort.signal.aborted });
+      setChatMessages([...log]);
+    } finally {
+      chatAbortRef.current = null;
+      setChatStreaming(false);
+      setChatStatus("");
+      setPendingChanges(session.changes);
+      if (modeRef.current !== "ai-chat" && modeRef.current !== "ai-review") {
+        const n = session.changes.length;
+        addToast(n > 0 ? `AI finished: ${n} change${n === 1 ? "" : "s"} to review (Ctrl+Y, then Tab)` : "AI finished", "info");
+      }
+    }
+    try {
+      const saved = log.filter((m): m is ChatMessage => m.role !== "activity");
+      setCurrentConversationId(saveConversation(absVaultPath, saved, currentConversationId));
+    } catch (err) {
+      addToast(`Could not save the chat: ${(err as Error).message}`, "error");
+    }
+  }, [chatMessages, absVaultPath, activeNote, embeddingIndexBuilt, allNotes, currentConversationId, addToast]);
+
+  // ─── Reviewing AI changes ───
+
+  const updatePending = useCallback((changes: Change[], notice?: string) => {
+    agentRef.current.changes = changes;
+    if (notice) agentRef.current.notices.push(notice);
+    quitWarnedRef.current = false;
+    setPendingChanges(changes);
+    setReviewExcluded((prev) => new Set([...prev].filter((p) => changes.some((c) => c.path === p))));
+    setReviewIndex((i) => Math.max(0, Math.min(i, changes.length - 1)));
+    setReviewScroll(0);
+  }, []);
+
+  const openReview = useCallback(() => {
+    setReviewIndex(0);
+    setReviewScroll(0);
+    setMode("ai-review");
+  }, []);
+
+  // Point bookmarks, pins and the open note at where notes are now
+  const syncAfterChanges = useCallback((changes: Change[], undone: boolean) => {
+    for (const c of changes) {
+      if (!c.from) continue;
+      const [from, to] = undone ? [c.path, c.from] : [c.from, c.path];
+      try {
+        renameInConfig(absVaultPath, from, to);
+      } catch (err) {
+        addToast((err as Error).message, "warning");
+      }
+      const moved = { path: path.join(absVaultPath, to), relativePath: to, name: path.parse(to).name };
+      setActiveNote((prev) => (prev?.relativePath === from ? loadNote(moved) : prev));
+      setSplit((prev) => (prev?.note.relativePath === from ? { ...prev, note: loadNote(moved) } : prev));
+    }
+    const config = readConfig(absVaultPath);
+    setBookmarkedPaths(new Set(config.bookmarks));
+    setPinnedPaths(new Set(config.pinnedNotes));
+    refreshVault();
+    // An open editor keeps its note even if deleted, so its text is not lost
+    if (!editorState) setActiveNote((prev) => (prev && !fs.existsSync(prev.path) ? null : prev));
+  }, [absVaultPath, addToast, refreshVault, editorState]);
+
+  // ─── Pane commands ───
+
+  // The mode a note pane is in when it has focus
+  const noteMode: Mode = editorState ? "edit" : activeNote ? "view" : "browse";
+
+  const activateOtherNote = useCallback((keepBoth: boolean) => {
+    if (!split) return;
+    setActiveNote(split.note);
+    setNoteScrollOffset(split.scroll);
+    setViewSearchActive(false);
+    setViewSearchQuery("");
+    setSplit(keepBoth && activeNote ? { dir: split.dir, activeFirst: !split.activeFirst, note: activeNote, scroll: noteScrollOffset } : null);
+    setMode("view");
+  }, [split, activeNote, noteScrollOffset]);
+
+  const splitNote = useCallback((dir: NoteSplit["dir"]) => {
+    if (!activeNote) {
+      addToast("Open a note first", "info");
+      return;
+    }
+    const room = layoutPanes(contentWidth, mainHeight, { split: { dir, activeFirst: true }, chatOpen, focus: "note" });
+    if (!room.other) {
+      addToast(dir === "v" ? "Not enough width. Try Ctrl+W b to hide the sidebar, or Ctrl+W s" : "Not enough height to split", "info");
+      return;
+    }
+    setSplit((prev) => (prev ? { ...prev, dir } : { dir, activeFirst: true, note: activeNote, scroll: noteScrollOffset }));
+  }, [activeNote, noteScrollOffset, contentWidth, mainHeight, chatOpen, addToast]);
+
+  const closePane = useCallback(() => {
+    if (chatFocused) {
+      if (chatAbortRef.current) {
+        addToast("Press Esc to stop the reply first", "info");
+        return;
+      }
+      setChatOpen(false);
+      setMode(noteMode);
+    } else if (editorState) {
+      addToast("Close the editor first", "info");
+    } else if (split) {
+      activateOtherNote(false);
+    } else if (chatOpen) {
+      if (chatAbortRef.current) addToast("The AI is still replying", "info");
+      else setChatOpen(false);
+    } else {
+      addToast("Only one pane is open", "info");
+    }
+  }, [chatFocused, noteMode, editorState, split, chatOpen, activateOtherNote, addToast]);
+
+  /** The key after Ctrl+W, as in vim. */
+  const handleWindowKey = (raw: string) => {
+    const name = raw.toLowerCase();
+    if (["w", "h", "j", "k", "l"].includes(name)) {
+      const move = movePane({ split, chatOpen: chatOpen || chatFocused, focus: chatFocused ? "chat" : "note" }, name as PaneKey);
+      if (!move) return;
+      if (move.focus === "chat") setMode("ai-chat");
+      else if (!move.swap) setMode(noteMode);
+      else if (editorState) addToast("Close the editor first", "info");
+      else activateOtherNote(true);
+    } else if (name === "v" || name === "s") splitNote(name);
+    else if (name === "c" || name === "q") closePane();
+    else if (name === "o") {
+      setSplit(null);
+      if (!chatFocused && !chatAbortRef.current) setChatOpen(false);
+    } else if (name === "b") setSidebarHidden((h) => !h);
+  };
+
+  const applyReviewed = useCallback(() => {
+    const pending = agentRef.current.changes;
+    const chosen = pending.filter((c) => !reviewExcluded.has(c.path));
+    if (chosen.length === 0) {
+      addToast("Nothing is ticked", "info");
+      return;
+    }
+    const result = applyChanges(absVaultPath, chosen);
+    if (!result.ok && result.conflicts.length > 0) {
+      addToast(`Nothing applied. Changed on disk since: ${result.conflicts.join(", ")}. Discard or untick`, "error");
+      return;
+    }
+    const done = result.ok ? chosen : chosen.filter((c) => result.applied.includes(c.path));
+    if (done.length > 0) {
+      updatePending(
+        pending.filter((c) => !done.includes(c)),
+        `The user applied your proposed changes to: ${done.map((c) => c.path).join(", ")}.`,
+      );
+      syncAfterChanges(done, false);
+    }
+    if (result.ok) addToast(`Applied ${done.length} change${done.length === 1 ? "" : "s"}. Press u to undo`, "success");
+    else addToast(`Stopped after ${done.length} of ${chosen.length}: ${result.error}`, "error");
+  }, [absVaultPath, reviewExcluded, addToast, updatePending, syncAfterChanges]);
+
+  const undoApplied = useCallback(() => {
+    const result = undoLastBatch(absVaultPath);
+    if (!result.ok) {
+      addToast(result.error, "warning");
+      return;
+    }
+    agentRef.current.notices.push(`The user undid your applied changes to: ${result.changes.map((c) => c.path).join(", ")}.`);
+    syncAfterChanges(result.changes, true);
+    addToast(`Undid ${result.count} change${result.count === 1 ? "" : "s"}`, "success");
+  }, [absVaultPath, addToast, syncAfterChanges]);
 
   const sendChatMessage = useCallback(async () => {
     const config = requireAI();
     if (!config || !chatInput.trim() || chatStreaming) return;
 
+    if (config.chatProvider === "anthropic") {
+      setChatInput("");
+      await sendAgentMessage(config, chatInput.trim());
+      return;
+    }
+
+    // Other providers: answer from retrieved notes, without tools
     const userMessage: ChatMessage = { role: "user", content: chatInput.trim() };
-    const updatedMessages = [...chatMessages, userMessage];
+    const earlier = chatMessages.filter((m): m is ChatMessage => m.role !== "activity");
+    const updatedMessages = [...earlier, userMessage];
     setChatMessages(updatedMessages);
     setChatInput("");
     setChatStreaming(true);
@@ -691,7 +990,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         config,
         userMessage.content,
         allNotes.map((n) => (n.content ? n : loadNote(n))),
-        chatMessages, // history (without the new message)
+        earlier, // history (without the new message)
         (chunk, done) => {
           if (!done) {
             setChatStreamingText((prev) => prev + chunk);
@@ -710,7 +1009,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
     } finally {
       setChatStreaming(false);
     }
-  }, [requireAI, chatInput, chatStreaming, chatMessages, absVaultPath, allNotes, addToast, currentConversationId]);
+  }, [requireAI, chatInput, chatStreaming, chatMessages, absVaultPath, allNotes, addToast, currentConversationId, sendAgentMessage]);
 
   const openAISummary = useCallback(async () => {
     const config = requireAI();
@@ -1001,6 +1300,24 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         case "ai-chat":
           openAIChat();
           break;
+        case "split-v":
+          splitNote("v");
+          break;
+        case "split-s":
+          splitNote("s");
+          break;
+        case "split-close":
+          closePane();
+          break;
+        case "toggle-sidebar":
+          setSidebarHidden((h) => !h);
+          break;
+        case "ai-review":
+          openReview();
+          break;
+        case "ai-undo":
+          undoApplied();
+          break;
         case "ai-summary":
           openAISummary();
           break;
@@ -1060,11 +1377,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         case "delete-chat":
           if (currentConversationId) {
             deleteConversation(absVaultPath, currentConversationId);
-            setChatMessages([]);
-            setCurrentConversationId(null);
-            setChatSources([]);
-            setChatStreamingText("");
-            setChatScrollOffset(null);
+            switchConversation(null, []);
             addToast("Conversation deleted", "info");
           } else {
             addToast("No saved conversation to delete", "info");
@@ -1084,11 +1397,24 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
           break;
       }
     },
-    [activeNote, vault, mode, allNotes, onEditFile, openFuzzyFinder, openDailyNote, openBacklinks, openTagBrowser, openLinkSelector, openBookmarks, toggleBookmarkForNote, togglePinForNote, refreshVault, openNote, addToast, openAIChat, openAISummary, openAISuggestions, requireAI, buildIndex, showSimilarNotes, pomodoro, currentConversationId, absVaultPath],
+    [activeNote, vault, mode, allNotes, onEditFile, openFuzzyFinder, openDailyNote, openBacklinks, openTagBrowser, openLinkSelector, openBookmarks, toggleBookmarkForNote, togglePinForNote, refreshVault, openNote, addToast, openAIChat, openAISummary, openAISuggestions, requireAI, buildIndex, showSimilarNotes, pomodoro, currentConversationId, absVaultPath, openReview, undoApplied, switchConversation, splitNote, closePane],
   );
 
   // ─── Input handler ───
   useInput((input, key) => {
+    // ━━━ WINDOW COMMANDS (Ctrl+W, then a key) ━━━
+    if (windowPending) {
+      setWindowPending(false);
+      if (!key.escape) handleWindowKey(input);
+      return;
+    }
+    const editorIdle =
+      mode === "edit" && editorState?.vimMode === "normal" && !editorState.pendingOp && editorCommandLine === null && !editorFindCharDir;
+    if (key.ctrl && input === "w" && (["browse", "view", "ai-chat"].includes(mode) || editorIdle) && !viewSearchActive) {
+      setWindowPending(true);
+      return;
+    }
+
     // ━━━ HELP MODE ━━━
     if (mode === "help") {
       if (key.escape || input === "?") {
@@ -1133,8 +1459,13 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
           try {
             deleteNote(absVaultPath, activeNote.path);
             addToast(`Moved "${activeNote.name}" to .trash`, "success");
-            setActiveNote(null);
             refreshVault();
+            if (split && split.note.path !== activeNote.path) {
+              activateOtherNote(false);
+              return;
+            }
+            setSplit(null);
+            setActiveNote(null);
           } catch (err) {
             addToast(`Delete failed: ${(err as Error).message}`, "error");
           }
@@ -1218,6 +1549,11 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
             const config = readConfig(absVaultPath);
             setBookmarkedPaths(new Set(config.bookmarks));
             setPinnedPaths(new Set(config.pinnedNotes));
+            setSplit((prev) =>
+              prev?.note.path === activeNote.path
+                ? { ...prev, note: loadNote({ path: newPath, relativePath: relPath, name: inputValue.trim() }) }
+                : prev,
+            );
             refreshVault();
             openNote({
               path: newPath,
@@ -1494,16 +1830,24 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
     // ━━━ AI CHAT MODE ━━━
     if (mode === "ai-chat") {
       if (key.escape) {
-        setMode(activeNote ? "view" : "browse");
+        if (chatAbortRef.current) chatAbortRef.current.abort();
+        else {
+          setChatOpen(false);
+          setMode(noteMode);
+        }
+        return;
+      }
+      if (key.tab) {
+        openReview();
+        return;
+      }
+      if (chatStreaming && key.ctrl && (input === "n" || input === "h" || input === "t")) {
+        addToast("Press Esc to stop the reply first", "info");
         return;
       }
       // Ctrl+N = new conversation
       if (key.ctrl && input === "n") {
-        setChatMessages([]);
-        setCurrentConversationId(null);
-        setChatSources([]);
-        setChatStreamingText("");
-        setChatScrollOffset(null);
+        switchConversation(null, []);
         addToast("New conversation", "info");
         return;
       }
@@ -1521,23 +1865,15 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
           : -1;
         const nextIdx = (currentIdx + 1) % history.length;
         const conv = history[nextIdx]!;
-        setChatMessages(conv.messages);
-        setCurrentConversationId(conv.id);
-        setChatSources([]);
-        setChatStreamingText("");
-        setChatScrollOffset(null);
+        switchConversation(conv.id, conv.messages);
         addToast(`Loaded: ${conv.title}`, "info");
         return;
       }
-      // Ctrl+W = delete current conversation
-      if (key.ctrl && input === "w") {
+      // Ctrl+T = delete current conversation
+      if (key.ctrl && input === "t") {
         if (currentConversationId) {
           deleteConversation(absVaultPath, currentConversationId);
-          setChatMessages([]);
-          setCurrentConversationId(null);
-          setChatSources([]);
-          setChatStreamingText("");
-          setChatScrollOffset(null);
+          switchConversation(null, []);
           addToast("Conversation deleted", "info");
         } else {
           addToast("No saved conversation to delete", "info");
@@ -1580,6 +1916,44 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         setChatInput((v) => v + input);
         return;
       }
+      return;
+    }
+
+    // ━━━ AI CHANGE REVIEW ━━━
+    if (mode === "ai-review") {
+      const selected = pendingChanges[reviewIndex];
+      const page = reviewPageSize(mainHeight);
+      const select = (index: number) => {
+        setReviewIndex(Math.max(0, Math.min(index, pendingChanges.length - 1)));
+        setReviewScroll(0);
+      };
+      const scroll = (by: number) => {
+        if (!selected) return;
+        const max = Math.max(0, reviewRows(selected, reviewDiffWidth(contentWidth)).length - page);
+        setReviewScroll((v) => Math.max(0, Math.min(v + by, max)));
+      };
+      if (key.escape || key.tab) setMode("ai-chat");
+      else if (input === "j" || key.downArrow) select(reviewIndex + 1);
+      else if (input === "k" || key.upArrow) select(reviewIndex - 1);
+      else if (input === "J") scroll(1);
+      else if (input === "K") scroll(-1);
+      else if (key.ctrl && input === "d") scroll(Math.ceil(page / 2));
+      else if (key.ctrl && input === "u") scroll(-Math.ceil(page / 2));
+      else if (input === " " && selected) {
+        setReviewExcluded((prev) => {
+          const next = new Set(prev);
+          if (!next.delete(selected.path)) next.add(selected.path);
+          return next;
+        });
+      } else if (["a", "x", "X", "u"].includes(input) && chatStreaming) {
+        addToast("Wait for the reply to finish, or stop it with Esc in chat", "info");
+      } else if (input === "a") applyReviewed();
+      else if (input === "x" && selected) {
+        updatePending(pendingChanges.filter((c) => c !== selected), `The user rejected your proposed change to ${selected.path}.`);
+      } else if (input === "X" && pendingChanges.length > 0) {
+        updatePending([], "The user rejected all of your remaining proposed changes.");
+        addToast("Discarded all proposed changes", "info");
+      } else if (input === "u") undoApplied();
       return;
     }
 
@@ -2556,19 +2930,19 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       }
 
       if (input === "j" || key.downArrow) {
-        setNoteScrollOffset((o) => o + 1);
+        scrollNote((o) => o + 1);
         return;
       }
       if (input === "k" || key.upArrow) {
-        setNoteScrollOffset((o) => Math.max(o - 1, 0));
+        scrollNote((o) => o - 1);
         return;
       }
       if (key.pageDown) {
-        setNoteScrollOffset((o) => o + mainHeight - 4);
+        scrollNote((o) => o + panes.active.height - 4);
         return;
       }
       if (key.pageUp) {
-        setNoteScrollOffset((o) => Math.max(o - (mainHeight - 4), 0));
+        scrollNote((o) => o - (panes.active.height - 4));
         return;
       }
       if (input === "g") {
@@ -2576,7 +2950,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         return;
       }
       if (input === "G") {
-        setNoteScrollOffset(99999); // clamped in NoteView
+        scrollNote(() => Infinity);
         return;
       }
       // / = start in-note search
@@ -2701,7 +3075,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
   });
 
   // ─── Render ───
-  const renderContentPane = () => {
+  const renderContentPane = (contentWidth: number, mainHeight: number) => {
     if (mode === "help") {
       return (
         <HelpPanel
@@ -2711,17 +3085,15 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
         />
       );
     }
-    if (mode === "ai-chat") {
+    if (mode === "ai-review") {
       return (
-        <AIChatPanel
-          messages={chatMessages}
-          currentInput={chatInput}
-          isStreaming={chatStreaming}
-          streamingText={chatStreamingText}
-          sources={chatSources}
+        <ChangesPanel
+          changes={pendingChanges}
+          excluded={reviewExcluded}
+          selectedIndex={reviewIndex}
+          scrollOffset={reviewScroll}
           width={contentWidth}
           height={mainHeight}
-          scrollOffset={chatScrollOffset}
         />
       );
     }
@@ -2910,6 +3282,74 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
     );
   };
 
+  const separator = (height: number) => (
+    <Box flexDirection="column" width={1} height={height}>
+      {Array.from({ length: height }, (_, i) => (
+        <Text key={i} color={TEXT_DIM}>{VERTICAL_BAR_THIN}</Text>
+      ))}
+    </Box>
+  );
+
+  const plainNote = (note: VaultNote | null, width: number, height: number, scroll: number, focused: boolean) => (
+    <NoteView
+      note={note}
+      width={width}
+      height={height}
+      scrollOffset={scroll}
+      focused={focused}
+      isBookmarked={note ? bookmarkedPaths.has(note.relativePath) : false}
+    />
+  );
+
+  const renderNotes = () => {
+    const { active, other } = panes;
+    const activePane = chatFocused
+      ? editorState && activeNote
+        ? <EditorView state={editorState} noteName={activeNote.name} width={active.width} height={active.height} commandLine={null} />
+        : plainNote(activeNote, active.width, active.height, noteScrollOffset, false)
+      : renderContentPane(active.width, active.height);
+    if (!split || !other) return activePane;
+
+    const otherPane = plainNote(split.note, other.width, other.height, split.scroll, false);
+    const [first, second] = split.activeFirst ? [activePane, otherPane] : [otherPane, activePane];
+    return (
+      <Box flexDirection={split.dir === "v" ? "row" : "column"}>
+        {first}
+        {split.dir === "v" ? separator(mainHeight) : <Text color={TEXT_DIM}>{repeat(SEPARATOR_THIN, active.width)}</Text>}
+        {second}
+      </Box>
+    );
+  };
+
+  const renderPanes = () => {
+    if (fullWidthMode) return renderContentPane(contentWidth, mainHeight);
+    const { chatWidth } = panes;
+    return (
+      <>
+        {chatWidth < contentWidth && renderNotes()}
+        {chatWidth > 0 && chatWidth < contentWidth && separator(mainHeight)}
+        {chatWidth > 0 && (
+          <AIChatPanel
+            messages={chatMessages}
+            currentInput={chatInput}
+            isStreaming={chatStreaming}
+            streamingText={chatStreamingText}
+            status={chatStatus}
+            pendingCount={pendingChanges.length}
+            sources={chatSources}
+            width={chatWidth}
+            height={mainHeight}
+            scrollOffset={chatScrollOffset}
+            focused={chatFocused}
+          />
+        )}
+      </>
+    );
+  };
+
+  const toastWidth = Math.max(20, contentWidth - 4);
+  const toastHeight = toasts.reduce((sum, t) => sum + toastLines(t.text, toastWidth).length, 0);
+
   const renderOverlay = () => {
     if (mode === "link-select" && activeNote?.links) {
       return (
@@ -2976,7 +3416,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       {/* Main content area */}
       <Box flexDirection="row" height={mainHeight}>
         {/* Left column: sidebar + preview */}
-        <Box flexDirection="column" width={sidebarWidth}>
+        {showSidebar && <Box flexDirection="column" width={sidebarWidth}>
           <Sidebar
             vault={vault}
             visibleEntries={visibleEntries}
@@ -2994,17 +3434,11 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
               height={previewHeight}
             />
           )}
-        </Box>
-
-        {/* Vertical separator */}
-        <Box flexDirection="column" width={1} height={mainHeight}>
-          {Array.from({ length: mainHeight }, (_, i) => (
-            <Text key={i} color={TEXT_DIM}>{VERTICAL_BAR_THIN}</Text>
-          ))}
-        </Box>
+        </Box>}
+        {showSidebar && separator(mainHeight)}
 
         {/* Right column: content */}
-        {renderContentPane()}
+        {renderPanes()}
       </Box>
 
       {/* Overlays */}
@@ -3012,8 +3446,8 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
 
       {/* Toast notifications */}
       {toasts.length > 0 && (
-        <Box position="absolute" marginTop={rows - 4} marginLeft={sidebarWidth + 3}>
-          <Toast messages={toasts} onExpire={removeToast} />
+        <Box position="absolute" marginTop={Math.max(0, rows - 3 - toastHeight)} marginLeft={sidebarWidth + 3}>
+          <Toast messages={toasts} width={toastWidth} onExpire={removeToast} />
         </Box>
       )}
 
@@ -3042,6 +3476,7 @@ export function App({ vaultPath, onEditFile, initialState, onStateChange }: AppP
       <StatusBar
         mode={mode}
         notePath={activeNote?.relativePath}
+        hint={windowPending ? "^W  w/h/j/k/l:move  v/s:split  c:close  o:only  b:sidebar" : undefined}
         canGoBack={historyRef.current.canGoBack()}
         canGoForward={historyRef.current.canGoForward()}
         pomodoroText={pomodoro.state.running ? `${phaseLabel(pomodoro.state.phase)} ${formatTime(pomodoro.state.remaining)}` : undefined}

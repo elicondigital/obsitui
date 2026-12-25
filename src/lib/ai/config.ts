@@ -39,6 +39,8 @@ export function loadAIConfig(vaultPath: string): AIProviderConfig {
     embeddingProvider: fileConfig.embeddingProvider ?? "openai",
     anthropicApiKey: fileConfig.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY,
     anthropicModel: fileConfig.anthropicModel,
+    // Environment only: a shared vault must not be able to redirect the API key
+    anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL || undefined,
     openaiApiKey: fileConfig.openaiApiKey ?? process.env.OPENAI_API_KEY,
     openaiEmbeddingModel: fileConfig.openaiEmbeddingModel,
     openaiChatModel: fileConfig.openaiChatModel,

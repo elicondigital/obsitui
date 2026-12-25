@@ -33,8 +33,10 @@ export interface AIProviderConfig {
   embeddingProvider: "openai" | "ollama";
   /** Anthropic API key */
   anthropicApiKey?: string;
-  /** Anthropic model (default: claude-sonnet-4-20250514) */
+  /** Anthropic model (default: claude-opus-5-6) */
   anthropicModel?: string;
+  /** Anthropic API base URL (default: https://api.anthropic.com) */
+  anthropicBaseUrl?: string;
   /** OpenAI API key (for embeddings) */
   openaiApiKey?: string;
   /** OpenAI embedding model (default: text-embedding-3-small) */
@@ -52,7 +54,7 @@ export interface AIProviderConfig {
 // ─── Defaults ───
 
 const DEFAULTS = {
-  anthropicModel: "claude-sonnet-4-20250514",
+  anthropicModel: "claude-opus-5-6",
   openaiEmbeddingModel: "text-embedding-3-small",
   openaiChatModel: "gpt-4o-mini",
   ollamaUrl: "http://localhost:11434",
@@ -123,46 +125,66 @@ export function embeddingDimension(config: AIProviderConfig): number {
 
 // ─── Provider: Anthropic ───
 
-async function chatAnthropic(
+/** Models that can hand a declined request to a fallback model. */
+const FALLBACK_MODELS = /^claude-(opus-5(-5|-6)?|sonnet-5-[56]|fable-5-[12])$/;
+
+/** POST to the Messages API with the configured key and model. */
+export async function anthropicRequest(
   config: AIProviderConfig,
-  messages: ChatMessage[],
-  systemPrompt?: string,
-): Promise<ChatResponse> {
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> {
   const key = config.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("Anthropic API key not configured. Set ANTHROPIC_API_KEY or add to .obsitui.json");
 
   const model = config.anthropicModel ?? DEFAULTS.anthropicModel;
-  const body: Record<string, unknown> = {
-    model,
-    max_tokens: 4096,
-    messages: messages.filter((m) => m.role !== "system"),
-  };
-  if (systemPrompt) {
-    body.system = systemPrompt;
-  }
-
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const fallback = FALLBACK_MODELS.test(model);
+  const baseUrl = (config.anthropicBaseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
+  return fetch(`${baseUrl}/v1/messages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "x-api-key": key,
       "anthropic-version": "2023-06-01",
+      ...(fallback ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {}),
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ model, ...(fallback ? { fallbacks: "default" } : {}), ...body }),
+    signal,
   });
+}
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Anthropic API error ${res.status}: ${text.slice(0, 200)}`);
+/** Turn a failed response into an Error carrying the API's own message. */
+export async function anthropicError(res: Response): Promise<Error> {
+  const text = await res.text();
+  let message = text.slice(0, 200);
+  try {
+    message = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? message;
+  } catch {
+    // Not JSON: use the raw text
   }
+  return new Error(`Anthropic API error ${res.status}: ${message}`);
+}
+
+async function chatAnthropic(
+  config: AIProviderConfig,
+  messages: ChatMessage[],
+  systemPrompt?: string,
+): Promise<ChatResponse> {
+  const res = await anthropicRequest(config, {
+    max_tokens: 16000,
+    messages: messages.filter((m) => m.role !== "system"),
+    ...(systemPrompt ? { system: systemPrompt } : {}),
+  });
+  if (!res.ok) throw await anthropicError(res);
 
   const data = await res.json() as {
-    content: Array<{ type: string; text: string }>;
+    content: Array<{ type: string; text?: string }>;
     usage?: { input_tokens: number; output_tokens: number };
   };
 
   return {
-    content: data.content.map((c) => c.text).join(""),
+    // Replies also contain thinking blocks, which have no text
+    content: data.content.map((c) => (c.type === "text" ? c.text ?? "" : "")).join(""),
     usage: data.usage
       ? { input: data.usage.input_tokens, output: data.usage.output_tokens }
       : undefined,
@@ -175,34 +197,13 @@ async function streamAnthropic(
   onChunk: StreamCallback,
   systemPrompt?: string,
 ): Promise<string> {
-  const key = config.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY;
-  if (!key) throw new Error("Anthropic API key not configured");
-
-  const model = config.anthropicModel ?? DEFAULTS.anthropicModel;
-  const body: Record<string, unknown> = {
-    model,
-    max_tokens: 4096,
+  const res = await anthropicRequest(config, {
+    max_tokens: 16000,
     stream: true,
     messages: messages.filter((m) => m.role !== "system"),
-  };
-  if (systemPrompt) {
-    body.system = systemPrompt;
-  }
-
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": key,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify(body),
+    ...(systemPrompt ? { system: systemPrompt } : {}),
   });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Anthropic streaming error ${res.status}: ${text.slice(0, 200)}`);
-  }
+  if (!res.ok) throw await anthropicError(res);
 
   return parseSSEStream(res, (event, data) => {
     if (event === "content_block_delta") {

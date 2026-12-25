@@ -7,6 +7,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ChatMessage } from "./provider.js";
 
+/** A line in the chat panel: a message, or a note about what the AI did. */
+export type ChatEntry = ChatMessage | { role: "activity"; content: string; isError?: boolean };
+
 export interface ChatConversation {
   id: string;
   title: string;
